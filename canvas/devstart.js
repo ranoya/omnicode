@@ -268,57 +268,15 @@ inertia();
         code += codex[p.fromeditor];
 
         if (linguacodex["editor_" + p.fromeditor] == "javascript") {
-          code += `
-          
-          if(typeof $_DATAOUT != "undefined" && $_DATAOUT != null) {
-
-            var conexao_output_data = dataout(${id});
-            conexao_output_data.send($_DATAOUT);
-          
-          }
-          
-          
-          </scr` + `ipt>`;
+          code += `</scr` + `ipt>`;
         }
 
         if (linguacodex["editor_" + p.fromeditor] == "typescript") {
-          code += `
-          
-          if(typeof $_DATAOUT != "undefined" && $_DATAOUT != null) {
-
-            var conexao_output_data = dataout(${id});
-            conexao_output_data.send($_DATAOUT);
-          
-          }
-          
-          </scr` + `ipt>`;
+          code += `</scr` + `ipt>`;
         }
 
         if (linguacodex["editor_" + p.fromeditor] == "P5") {
-          code += `
-          
-          if(typeof $_DATAOUT != "undefined" && $_DATAOUT != null) {
-
-            var conexao_output_data = dataout(${id});
-            conexao_output_data.send($_DATAOUT);
-          
-          }
-          
-          </scr` + `ipt>`;
-        }
-
-        if (linguacodex["editor_" + p.fromeditor] == "html") {
-
-          code += `<scr` + `ipt>
-          
-          if(typeof $_DATAOUT != "undefined" && $_DATAOUT != null) {
-
-            var conexao_output_data = dataout(${id});
-            conexao_output_data.send($_DATAOUT);
-          
-          }
-          
-          </scr` + `ipt>`;
+          code += `</scr` + `ipt>`;
         }
 
         code_output_buffer[countruncode] = code;
