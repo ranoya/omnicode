@@ -87,6 +87,7 @@ document.addEventListener("DOMContentLoaded",sync,{once:true});
 // display() existe antes das células exportadas para que scripts JavaScript
 // possam ser executados normalmente pelo navegador.
 window.display = value => console.log(value);
+window.displayhtml = html => console.log(String(html ?? ""));
 </script>
 <div id="notebook">
 <!-- VANILLA-NOTEBOOK-CELL
@@ -95,8 +96,7 @@ type: markdown
 hidden: false
 index: 0
 -->
-<script type="text/markdown" data-notebook-cell data-cell-id="cell-5" data-cell-type="markdown">
-# Notebook Computacional
+<script type="text/markdown" data-notebook-cell data-cell-id="cell-5" data-cell-type="markdown" data-cell-hidden="false"># Notebook Computacional de Programação Criativa
 Esta ferramenta executa múltiplos códigos através de uma interface de notebook computacional. Os códigos que são executados são Markdown, HTML, CSS, Javascript, Typescript e P5.
 </script>
 <!-- VANILLA-NOTEBOOK-CELL-END -->
@@ -107,9 +107,7 @@ type: markdown
 hidden: false
 index: 1
 -->
-<script type="text/markdown" data-notebook-cell data-cell-id="cell-6" data-cell-type="markdown">
-A função `display()` exibe resultados dos códigos Javascript e Typescript em células do notebook.
-
+<script type="text/markdown" data-notebook-cell data-cell-id="cell-6" data-cell-type="markdown" data-cell-hidden="false">Para conteúdos em Javascript ou Typescript, será exibido na célula aquilo que for passado para a função `display()`.
 </script>
 <!-- VANILLA-NOTEBOOK-CELL-END -->
 
@@ -119,8 +117,7 @@ type: javascript
 hidden: false
 index: 2
 -->
-<script data-notebook-cell data-cell-id="cell-1" data-cell-type="javascript">
-const numeros = [1, 2, 3, 4, 5];
+<script data-notebook-cell data-cell-id="cell-1" data-cell-type="javascript" data-cell-hidden="false">const numeros = [1, 2, 3, 4, 5];
 display(numeros);
 </script>
 <!-- VANILLA-NOTEBOOK-CELL-END -->
@@ -131,8 +128,7 @@ type: javascript
 hidden: false
 index: 3
 -->
-<script data-notebook-cell data-cell-id="cell-2" data-cell-type="javascript">
-const quadrados = numeros.map((n) => n * n);
+<script data-notebook-cell data-cell-id="cell-2" data-cell-type="javascript" data-cell-hidden="false">const quadrados = numeros.map((n) => n * n);
 display(quadrados);
 </script>
 <!-- VANILLA-NOTEBOOK-CELL-END -->
@@ -143,8 +139,17 @@ type: markdown
 hidden: false
 index: 4
 -->
-<script type="text/markdown" data-notebook-cell data-cell-id="cell-8" data-cell-type="markdown">
-Para se alterar o tipo de linguagem, clique com o botão da direita do mouse no símbolo que aparece no lado esquerdo da célula quando se passa o mouse nessa região (o mesmo símbolo que permite mover as células).
+<script type="text/markdown" data-notebook-cell data-cell-id="cell-8" data-cell-type="markdown" data-cell-hidden="false">Para se alterar o tipo de linguagem, clique com o botão da direita do mouse no símbolo que aparece no lado esquerdo da célula quando se passa o mouse nessa região (o mesmo símbolo que permite mover as células).
+</script>
+<!-- VANILLA-NOTEBOOK-CELL-END -->
+
+<!-- VANILLA-NOTEBOOK-CELL
+id: cell-13
+type: markdown
+hidden: false
+index: 5
+-->
+<script type="text/markdown" data-notebook-cell data-cell-id="cell-13" data-cell-type="markdown" data-cell-hidden="false">Para conteúdos em P5, será apresentado na célula aquilo que for definido para a função draw().
 </script>
 <!-- VANILLA-NOTEBOOK-CELL-END -->
 
@@ -152,10 +157,9 @@ Para se alterar o tipo de linguagem, clique com o botão da direita do mouse no 
 id: cell-4
 type: p5
 hidden: false
-index: 5
+index: 6
 -->
-<script data-notebook-cell data-cell-id="cell-4" data-cell-type="p5">
-function setup() {
+<script data-notebook-cell data-cell-id="cell-4" data-cell-type="p5" data-cell-hidden="false">function setup() {
     createCanvas(windowWidth, windowHeight);
     stroke(0);
     background("#00000000");
@@ -183,24 +187,47 @@ function draw() {
 id: cell-7
 type: markdown
 hidden: false
-index: 6
+index: 7
 -->
-<script type="text/markdown" data-notebook-cell data-cell-id="cell-7" data-cell-type="markdown">
-O conteúdo do notebook pode ser exportado com `CTRL+S`. O arquivo `HTML` gerado pode ser importado novamente para o notebook através de `CTRL+I`, ou de uma variável de url se este arquivo estiver disponível online:
+<script type="text/markdown" data-notebook-cell data-cell-id="cell-7" data-cell-type="markdown" data-cell-hidden="false">O conteúdo do notebook pode ser exportado com `CTRL+S`. O arquivo `HTML` gerado pode ser importado novamente para o notebook através de `CTRL+I`, ou de uma variável de url se este arquivo estiver disponível online:
+
+<br>
 
 ```
-https://www.meusite.com.br/notebook/?load=https://www.meusite.com.br/arquivoexportado.html
+https://www.omnicode.vercel.app/notebook/?load=https://www.meusite.com.br/arquivoexportado.html
 ```
+
+<br>
 
 Através de `CTRL+SHIFT+S` você exporta um documento `HTML` completo, com o ambiente do notebook computacional embarcado e os códigos elaborados no documento.
 
 Os notebooks também aceitam "temas", isto é, esquemas de cor diferentes. Eles são carregados diretamente da biblioteca `Highlight.js`, e utilizam os mesmos nomes que os temas desta biblioteca. Para alterar o tema, utilize a variável de url `temptheme`:
 
+<br>
+
 ```
-https://www.meusite.com.br/notebook/?temptheme=far
+https://www.omnicode.vercel.app/notebook/?temptheme=far
 ```
 
-O ambiente de notebook criará sempre uma célula vazia no final do documento para que novos códigos sejam inseridos. Você poderá mové-la para o lugar que desejar no documento após incluir algum código nela.
+<br>
+
+Múltiplas variáveis de url precisam ser separadas pelo caractere &:
+
+<br>
+
+```
+https://www.omnicode.vercel.app/notebook/?temptheme=far&load=https://www.meusite.com.br/arquivoexportado.html
+```
+</script>
+<!-- VANILLA-NOTEBOOK-CELL-END -->
+
+<!-- VANILLA-NOTEBOOK-CELL
+id: cell-14
+type: markdown
+hidden: false
+index: 8
+-->
+<script type="text/markdown" data-notebook-cell data-cell-id="cell-14" data-cell-type="markdown" data-cell-hidden="false">O ambiente de notebook criará sempre uma célula vazia no final do documento para que novos códigos sejam inseridos. Você poderá mové-la para o lugar que desejar no documento após incluir algum código nela.
 
 Se desejar alterar o tamanho dos caracteres, ou a família tipográfica para algum elemento (h1, h2, h3, p, div, etc.), pode fazer isso através do CSS:
 </script>
@@ -210,21 +237,24 @@ Se desejar alterar o tamanho dos caracteres, ou a família tipográfica para alg
 id: cell-9
 type: css
 hidden: false
-index: 7
+index: 9
 -->
-<style data-notebook-cell data-cell-id="cell-9" data-cell-type="css">h1 {
+<style data-notebook-cell data-cell-id="cell-9" data-cell-type="css" data-cell-hidden="false">h1 {
    font-family: Times New Roman, serif;
+   font-size: 48px;
+   line-height: 52px;
+   margin-bottom: 60px;
+   color: var(--theme-accent)
 }</style>
 <!-- VANILLA-NOTEBOOK-CELL-END -->
 
 <!-- VANILLA-NOTEBOOK-CELL
-id: cell-10
+id: cell-15
 type: markdown
-hidden: false
-index: 8
+hidden: true
+index: 10
 -->
-<script type="text/markdown" data-notebook-cell data-cell-id="cell-10" data-cell-type="markdown">
-Esta ferramenta ainda se encontra em um estado "beta" e experimental. Ela provavelmente conterá falhas e poderá apresentar comportamentos estranhos e imprevistos.
+<script type="text/markdown" data-notebook-cell data-cell-id="cell-15" data-cell-type="markdown" data-cell-hidden="true">Os códigos que geram os conteúdos de cada célula podem ficar fechados no documento. O estado (aberto ou fechado) é gravado junto com o documento, e ele será exibido da forma como for definido.
 </script>
 <!-- VANILLA-NOTEBOOK-CELL-END -->
 </div>
@@ -246,8 +276,10 @@ Esta ferramenta ainda se encontra em um estado "beta" e experimental. Ela provav
     set(target, property, value){target[property] = value; return true;}
   });
 
-  // No documento exportado, display() deliberadamente usa o console.
+  // No documento exportado, as funções de display usam o console.
   window.display = value => console.log(value);
+  window.displayhtml = html => console.log(String(html ?? ""));
+window.displayhtml = html => console.log(String(html ?? ""));
 
   function transformDeclarations(code){
     return code.replace(/\b(let|const|var)\s+([A-Za-z_$][\w$]*)/g, "__state.$2");
@@ -274,8 +306,9 @@ Esta ferramenta ainda se encontra em um estado "beta" e experimental. Ela provav
       while(n && n.nodeType !== Node.COMMENT) n = n.previousSibling;
       return n ? n.data : "";
     })();
-    const type = (comment.match(/\btype:\s*([^\n]+)/i) || [, node.dataset.cellType || "javascript"])[1].trim();
-    const hidden = ((comment.match(/\bhidden:\s*(true|false)/i) || [,"false"])[1] === "true");
+    const type = (comment.match(/type:s*([^
+]+)/i) || [, node.dataset.cellType || "javascript"])[1].trim();
+    const hidden = ((comment.match(/hidden:s*(true|false)/i) || [,"false"])[1] === "true");
     return {node, type, hidden, index};
   });
 
