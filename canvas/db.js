@@ -1483,4 +1483,8 @@ setPosition("Query 2", 930, 780, 540, -780);
 setPosition("DataT 1", 480, 750, 0, 990);
 setPosition("DataT 2", 930, 750, 540, 990);
 setZoom(.6);
-center("Planilha Simplificada");
+
+setTimeout(function () {
+  center("Planilha Simplificada");
+}, 1500);
+
