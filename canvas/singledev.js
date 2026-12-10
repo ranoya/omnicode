@@ -935,8 +935,8 @@ window.salvarArquivo = function (id) {
 // Configuráveis:     window.codelivedelay = 1500   (ms de pausa na digitação antes do Live rodar)
 //                    window.CODE_LIBS.p5 / .typescript  (urls das bibliotecas)
 //
-
-
+(function () {
+  'use strict';
 
   var CE = window.__ce = window.__ce || { eds: {}, runs: {}, edSeq: 0, runSeq: 0 };
 
@@ -1755,7 +1755,7 @@ window.salvarArquivo = function (id) {
   window.runcode = function (id, same) { var st = CE.eds[id]; if (st) execute(st, !!same); };
   window.reloadcode = function (n) { reload(n); };
   window.printconsole = function (n, msg) { conLine(CE.runs[n], 'log', String(msg)); };
-
+})();
 
 
 
