@@ -1354,14 +1354,22 @@ window.listaeditores = function () {
   center("Editores de Código");
 }
 
+
 window.notedb = function () {
-  newidoc(`https://omnicode.vercel.app/notebook/?temptheme=${localStorage.getItem('infcanvas:theme')}&load=https://omnicode.vercel.app/canvas/sql.html`, "Instruções");
-  centerlastframe();
+  if (!exist("Instruções SQL")) {
+    omninotebook("https://omnicode.vercel.app/canvas/sql.html", "Instruções SQL");
+  }
+  center("Instruções SQL");
+  /* newidoc(`https://omnicode.vercel.app/notebook/?temptheme=${localStorage.getItem('infcanvas:theme')}&load=https://omnicode.vercel.app/canvas/sql.html`, "Instruções"); */
 }
 
 window.notedatat = function () {
-  newidoc(`https://omnicode.vercel.app/notebook/?temptheme=${localStorage.getItem('infcanvas:theme')}&load=https://omnicode.vercel.app/canvas/sobredatat.html`, "Instruções DATAT");
-  centerlastframe();
+  if (!exist("Instruções DATAT")) {
+    omninotebook("https://omnicode.vercel.app/canvas/sobredatat.html", "Instruções DATAT");
+  }
+  center("Instruções DATAT");
+  /*
+  newidoc(`https://omnicode.vercel.app/notebook/?temptheme=${localStorage.getItem('infcanvas:theme')}&load=https://omnicode.vercel.app/canvas/sobredatat.html`, "Instruções DATAT"); */
 }
 
 
