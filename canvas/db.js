@@ -1477,7 +1477,7 @@ notedatat();
 
 
 setPosition("Instruções DATAT", 900, 960, -990, 780);
-setPosition("Instruções", 900, 960, -1020, -780);
+setPosition("Instruções SQL", 900, 960, -1020, -780);
 setPosition("Query 1", 540, 780, -60, -780);
 setPosition("Query 2", 930, 780, 540, -780);
 setPosition("DataT 1", 480, 750, 0, 990);
