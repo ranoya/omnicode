@@ -1475,6 +1475,12 @@ notedb();
 
 notedatat();
 
-setTimeout(function () {
-  setPan(0, 0);
-}, 1500);
+
+setPosition("Instruções DATAT", 900, 960, -990, 780);
+setPosition("Instruções", 900, 960, -1020, -780);
+setPosition("Query 1", 540, 780, -60, -780);
+setPosition("Query 2", 930, 780, 540, -780);
+setPosition("DataT 1", 480, 750, 0, 990);
+setPosition("DataT 2", 930, 750, 540, 990);
+setZoom(.6);
+center("Planilha Simplificada");
