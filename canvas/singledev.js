@@ -1268,7 +1268,7 @@ window.salvarArquivo = function (id) {
         '</div>' +
         '<div class="ce-bar">' +
           '<button data-act="run" title="Executa numa janela nova (Ctrl+Enter)">▶ Run</button>' +
-          '<button data-act="same" title="Executa de novo na última janela de execução deste editor (Ctrl+Shift+Enter)">▶ Run na mesma</button>' +
+          '<button data-act="same" title="Executa de novo na última janela de execução deste editor (Ctrl+Shift+Enter)">▶ Same Window</button>' +
           '<button data-act="live" title="Reexecuta na mesma janela quando você para de digitar"><span class="ce-dot"></span>Live</button>' +
           '<span class="ce-sep"></span>' +
           '<button data-act="load" title="Abrir arquivo do computador">Load</button>' +
@@ -1583,6 +1583,14 @@ window.salvarArquivo = function (id) {
   }
   var HEADER_SRC = IFRAME_HEADER.toString().replace(/\s*\n\s*/g, ' ');
 
+  // P5: canvas como bloco (sem a folga de linha que gera rolagem) e sem barras de rolagem; se o
+  // canvas foi criado do tamanho da janela, ele passa a acompanhar o redimensionamento sozinho
+  // (a menos que o seu código já defina windowResized)
+  var P5_FIT = '<style>html,body{overflow:hidden;height:100%}canvas{display:block}</style>' +
+    '<script>window.addEventListener("load",function(){setTimeout(function(){' +
+    'if(typeof windowResized!=="function"&&typeof width==="number"&&Math.abs(width-windowWidth)<3&&Math.abs(height-windowHeight)<3){' +
+    'window.windowResized=function(){resizeCanvas(windowWidth,windowHeight);};}},0);});<\/script>';
+
   function buildDoc(lang, code, K) {
     var hdr = '<style>html,body{margin:0;padding:0}</style><script>(' + HEADER_SRC + ')(' + K + ');<\/script>';
     var safe = function (s) { return s.replace(/<\/script/gi, '<\\/script'); };
@@ -1593,7 +1601,7 @@ window.salvarArquivo = function (id) {
     if (lang === 'P5') {
       return hdr + '<script src="' + window.CODE_LIBS.p5 + '"><\/script>' +
         '<script>function resize(){ setup(); loop(); draw(); }<\/script>' +
-        '<script>' + safe(code) + '\n<\/script>';
+        '<script>' + safe(code) + '\n<\/script>' + P5_FIT;
     }
     return hdr + '<script>' + safe(code) + '\n<\/script>'; // javascript e typescript (já transpilado)
   }
@@ -1756,21 +1764,6 @@ window.salvarArquivo = function (id) {
   window.reloadcode = function (n) { reload(n); };
   window.printconsole = function (n, msg) { conLine(CE.runs[n], 'log', String(msg)); };
 })();
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 
