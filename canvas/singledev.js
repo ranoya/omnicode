@@ -375,11 +375,11 @@ window.exemploviz = function () {
 
   setTimeout(function () { 
 
+    linkdata("DataT 1", "Visualização");
     setPosition("DataT 1", 398, 700, -193, -970);
-    linkdata("Visualização", "DataT 1");
     coderun("Visualização");
     
-  }, 1800);
+  }, 2500);
 }
 
 
