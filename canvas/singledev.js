@@ -369,6 +369,17 @@ window.notedatat = function () {
   newidoc(`https://omnicode.vercel.app/notebook/?temptheme=${localStorage.getItem('infcanvas:theme')}&load=https://omnicode.vercel.app/canvas/sobredatat.html`, "Instruções DATAT"); */
 }
 
+window.exemploviz = function () {
+  code("https://omnidocs.vercel.app/livros/assets/codigosp5/processatabular.js", "P5", 787, 815, 335, -1080);
+  datatgsdata();
+
+  setTimeout(function () { 
+
+    setPosition("DataT 1", 398, 700, -193, -970);
+    
+  }, 1800);
+}
+
 
 let omnicocount = 0;
 
