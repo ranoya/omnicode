@@ -1534,7 +1534,9 @@ datatgsdata("https://docs.google.com/spreadsheets/d/1FbY8hPtM8IxEJ26ybMZHpMrHdk-
 
 dataset("https://docs.google.com/spreadsheets/d/15lB-WclGe0WVET1yg94tZMOc5zVi6lufmv0vQZyXmYA/edit?gid=0#gid=0", "Planilha Completa");
 
-datatgsdata("https://docs.google.com/spreadsheets/d/15lB-WclGe0WVET1yg94tZMOc5zVi6lufmv0vQZyXmYA/edit?gid=0#gid=0", "Planilha Completa");
+setTimeout(function () {
+  datatgsdata("https://docs.google.com/spreadsheets/d/15lB-WclGe0WVET1yg94tZMOc5zVi6lufmv0vQZyXmYA/edit?gid=0#gid=0", "Planilha Completa");
+}, 1000);
 
 notedb();
 
@@ -1555,7 +1557,7 @@ setTimeout(function () {
   setPosition("DataT 1", 480, 750, 0, 990);
   setPosition("DataT 2", 930, 750, 540, 990);
   center("Planilha Simplificada");
-}, 2500);
+}, 3500);
 
 
 //
