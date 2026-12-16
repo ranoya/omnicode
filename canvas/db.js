@@ -4,6 +4,7 @@ setTheme("Light");
 centerControls();
 setTransparentBackground();
 inertia();
+miniMap();
 
 
 // =================================================================================================
@@ -1540,17 +1541,18 @@ notedb();
 notedatat();
 
 
-setPosition("Instruções DATAT", 900, 960, -990, 780);
-setPosition("Instruções SQL", 900, 960, -1020, -780);
-setPosition("Query 1", 540, 780, -60, -780);
-setPosition("Query 2", 930, 780, 540, -780);
-setPosition("DataT 2", 480, 750, 0, 990);
-setPosition("DataT 1", 930, 750, 540, 990);
+
 setZoom(.6);
 
 setTimeout(function () {
+  setPosition("Instruções DATAT", 900, 960, -990, 780);
+  setPosition("Instruções SQL", 900, 960, -1020, -780);
+  setPosition("Query 1", 540, 780, -60, -780);
+  setPosition("Query 2", 930, 780, 540, -780);
+  setPosition("DataT 1", 480, 750, 0, 990);
+  setPosition("DataT 2", 930, 750, 540, 990);
   center("Planilha Simplificada");
-}, 1500);
+}, 2500);
 
 
 //
