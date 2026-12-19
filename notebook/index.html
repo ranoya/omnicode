@@ -443,7 +443,13 @@
      A interface aparece no output da célula e a função devolve as linhas de arr em que
      mínimo <= linha[coluna] <= máximo. coluna e filtro ("> 2000", "2000 >", "1000 > 2000")
      são opcionais e só definem o estado inicial. Mexer na interface reexecuta o notebook
-     (arrastando, ao soltar o mouse). -->
+     (arrastando, ao soltar o mouse).
+     let texto = Inputs.vexport(dados, formato, nome)
+     Mostra a interface do vexport (formato e nome do arquivo, com o botão Export) e devolve o
+     texto gerado em CSV ou JSON. formato ("csv" ou "json") e nome são opcionais.
+     let linhas = Inputs.vselect(dados, tipo, filtro)
+     Mostra a interface do vselect e devolve as linhas selecionadas pelo filtro digitado.
+     tipo ("exclude", "add" ou "regex") e filtro são opcionais. -->
 <script>
 (function () {
   'use strict';
@@ -469,7 +475,7 @@
   function argumento(cel, nome, n) {
     if (!cel || typeof cel.code !== 'string') return 'arr';
     var re = new RegExp('Inputs\\.' + nome + '\\s*\\(\\s*([^,)]+)', 'g'), m, i = 0;
-    while ((m = re.exec(cel.code))) { if (++i === n) return m[1].trim(); }
+    while ((m = re.exec(cel.code))) { if (++i === n) return /^['"`]/.test(m[1].trim()) ? 'arr' : m[1].trim(); }
     return 'arr';
   }
 
@@ -777,7 +783,466 @@
     return st.resultado();
   }
 
-  window.Inputs = Object.assign(window.Inputs || {}, { vbtwfilter: vbtwfilter });
+  // =============================================================================================
+  // Inputs.vexport(dados, formato, nome)
+  //   Versão de célula do bloco vexport do Canvas Infinito. Mostra a interface (formato e nome do
+  //   arquivo, com o botão Export para baixar) e devolve o texto gerado: CSV (exportcsv da DataT)
+  //   ou JSON (exportjson da DataT). Trocar o formato reexecuta o notebook, e a variável passa a
+  //   valer o texto no novo formato.
+  //     dados    array de objetos ou array de arrays (a primeira linha é o cabeçalho)
+  //     formato  "csv" (padrão) ou "json"
+  //     nome     nome inicial do arquivo; sem ele, o arquivo sai como "data"
+  //   Sem dados válidos, devolve "" e a interface mostra "No Data" ou "Wrong Data Format".
+  // =============================================================================================
+
+  var CSS_VEX =
+    '.vex{display:grid;grid-template-columns:minmax(0,1fr) 76px 28px;gap:8px;padding:6px 0;max-width:640px;' +
+      'color:var(--theme-text,#242424);font:12px/14px ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}' +
+    '.vex [hidden]{display:none!important}' +
+    '.vex select,.vex input,.vex button{width:100%;height:28px;margin:0;padding:0 6px;font:inherit;color:var(--theme-text,#242424);' +
+      'background:var(--theme-bg,#fff);border:1px solid var(--theme-text,#242424);border-radius:0;box-sizing:border-box}' +
+    '.vex-formato{grid-column:1/-1}' +
+    '.vex hr{grid-column:1/-1;width:100%;height:0;margin:1px 0;border:0;border-top:1px solid var(--theme-line,#ddd)}' +
+    '.vex input::placeholder{color:var(--theme-muted,#888);opacity:1}' +
+    '.vex button{cursor:pointer}' +
+    '.vex .vex-baixar:hover:not(:disabled){background:var(--theme-text,#242424);color:var(--theme-bg,#fff)}' +
+    '.vex button:disabled{opacity:.4;cursor:default}' +
+    '.vex .vex-cod{padding:0;display:flex;align-items:center;justify-content:center;background:transparent;' +
+      'color:var(--theme-muted,#888);border-color:var(--theme-line,#ddd)}' +
+    '.vex .vex-cod:hover,.vex .vex-cod.on{color:var(--theme-text,#242424);border-color:var(--theme-text,#242424)}' +
+    '.vex-info{grid-column:1/-1;line-height:16px;color:var(--theme-muted,#888);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+    '.vex-codigo{grid-column:1/-1;margin:0;padding:6px 8px;border-left:2px solid var(--theme-line,#ddd);color:var(--theme-text,#242424);' +
+      'font:12px/18px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;user-select:text;-webkit-user-select:text}';
+
+  function injetarCSSVex() {
+    if (document.getElementById('vex-css')) return;
+    var s = document.createElement('style');
+    s.id = 'vex-css'; s.textContent = CSS_VEX;
+    document.head.appendChild(s);
+  }
+
+  // ---- cópias de exportjson() e exportcsv() da DataT, para funcionar também sem ela ----
+  var exportjson = function (dados, indentacao = 2) {
+    if (dados.length === 0) return '[]';
+    // Array de arrays: a primeira linha vira as chaves dos objetos
+    if (Array.isArray(dados[0])) {
+      const [cabecalho, ...linhas] = dados;
+      const objetos = linhas.map(linha =>
+        Object.fromEntries(cabecalho.map((chave, i) => [chave, linha[i] ?? null]))
+      );
+      return JSON.stringify(objetos, null, indentacao);
+    }
+    // Array de objetos (ou de valores simples): conversão direta
+    return JSON.stringify(dados, null, indentacao);
+  };
+
+  var exportcsv = function (dados, separador = ',') {
+    // Escapa um valor conforme a convenção CSV (RFC 4180)
+    const escapar = (valor) => {
+      if (valor === null || valor === undefined) return '';
+      const texto = String(valor);
+      if (texto.includes(separador) || texto.includes('"') || /[\r\n]/.test(texto)) {
+        return `"${texto.replace(/"/g, '""')}"`;
+      }
+      return texto;
+    };
+    if (dados.length === 0) return '';
+    // Caso 1: array de objetos → usa as chaves como cabeçalho
+    if (typeof dados[0] === 'object' && !Array.isArray(dados[0])) {
+      const cabecalho = Object.keys(dados[0]);
+      const linhas = dados.map(obj => cabecalho.map(chave => escapar(obj[chave])).join(separador));
+      return [cabecalho.map(escapar).join(separador), ...linhas].join('\n');
+    }
+    // Caso 2: array de arrays → cada subarray vira uma linha
+    return dados.map(linha => linha.map(escapar).join(separador)).join('\n');
+  };
+
+  var FORMATOS_VEX = {
+    csv: { gerar: exportcsv, tipo: 'text/csv;charset=utf-8', funcao: 'exportcsv' },
+    json: { gerar: exportjson, tipo: 'application/json', funcao: 'exportjson' }
+  };
+
+  // as linhas são todas objetos ou todas arrays?
+  function tabularVex(d) {
+    if (!Array.isArray(d) || !d.length) return false;
+    var arrays = Array.isArray(d[0]);
+    return d.every(function (r) { return r !== null && typeof r === 'object' && Array.isArray(r) === arrays; });
+  }
+
+  // ---- uma interface vexport (vive entre execuções do notebook) ----
+  function criarVexport(formatoInicial, nomeInicial) {
+    injetarCSSVex();
+    var el = document.createElement('div');
+    el.className = 'vex';
+    el.innerHTML =
+      '<select class="vex-formato" aria-label="Formato"><option value="csv">CSV</option><option value="json">JSON</option></select>' +
+      '<hr>' +
+      '<input type="text" class="vex-nome" aria-label="Nome do arquivo" placeholder="filename" spellcheck="false" autocomplete="off">' +
+      '<button type="button" class="vex-baixar" title="Baixar o arquivo">Export</button>' +
+      '<button type="button" class="vex-cod" title="Mostrar a chamada equivalente na DataT">' +
+        '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" ' +
+        'stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 4 1.5 8l4 4M10.5 4l4 4-4 4"/></svg></button>' +
+      '<div class="vex-info" role="status"></div>' +
+      '<pre class="vex-codigo" hidden></pre>';
+    var q = function (c) { return el.querySelector('.vex-' + c); };
+    var elFormato = q('formato'), elNome = q('nome'), elInfo = q('info'), elBaixar = q('baixar'),
+        elBtCod = q('cod'), elCodigo = q('codigo');
+
+    var pedido = String(formatoInicial === undefined || formatoInicial === null ? 'csv' : formatoInicial).trim().toLowerCase();
+    if (!FORMATOS_VEX[pedido]) console.warn('Inputs.vexport: formato "' + formatoInicial + '" desconhecido. Use "csv" ou "json".');
+    elFormato.value = FORMATOS_VEX[pedido] ? pedido : 'csv';
+    elNome.value = nomeInicial === undefined || nomeInicial === null ? '' : String(nomeInicial);
+
+    var dados = null;     // última tabela válida; null = nada a exportar
+    var nomeArr = 'arr';
+
+    function formato() { return FORMATOS_VEX[elFormato.value]; }
+    function situacao(msg) {
+      elInfo.textContent = msg;
+      elBaixar.disabled = !dados;
+    }
+    function gerar() { // null se os dados não puderem ser convertidos (ex.: referências circulares)
+      if (!dados) return null;
+      try { return formato().gerar(dados); }
+      catch (e) {
+        console.warn('Inputs.vexport: ' + e.message);
+        dados = null;
+        situacao('Wrong Data Format');
+        return null;
+      }
+    }
+
+    // ---- código equivalente na DataT ----
+    function atualizarCodigo() {
+      if (!elCodigo.hidden) elCodigo.textContent = 'let datastring = ' + formato().funcao + '(' + nomeArr + ');';
+    }
+    elBtCod.addEventListener('click', function () {
+      elCodigo.hidden = !elCodigo.hidden;
+      elBtCod.classList.toggle('on', !elCodigo.hidden);
+      atualizarCodigo();
+    });
+
+    // ---- arquivo ----
+    function nomeArquivo() { // "precos" -> "precos.csv"; "precos.json" com CSV selecionado -> "precos.csv"
+      return (elNome.value.trim().replace(/\.(csv|json)$/i, '') || 'data') + '.' + elFormato.value;
+    }
+    elBaixar.addEventListener('click', function () {
+      var texto = gerar();
+      if (texto === null) return;
+      var url = URL.createObjectURL(new Blob([texto], { type: formato().tipo }));
+      var a = document.createElement('a');
+      a.href = url; a.download = nomeArquivo(); a.style.display = 'none';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+    });
+
+    // trocar o formato muda o valor da variável: reexecuta o notebook
+    elFormato.addEventListener('change', function () { atualizarCodigo(); reexecutar(); });
+
+    function receber(d) {
+      var vazio = d === undefined || d === null || (Array.isArray(d) && !d.length);
+      dados = tabularVex(d) ? d : null;
+      var n = dados ? dados.length - (Array.isArray(dados[0]) ? 1 : 0) : 0; // sem contar o cabeçalho
+      situacao(dados ? n + (n === 1 ? ' linha' : ' linhas') : vazio ? 'No Data' : 'Wrong Data Format');
+      atualizarCodigo();
+    }
+    situacao('No Data');
+
+    return {
+      el: el,
+      receber: receber,
+      nomear: function (n) { nomeArr = n; },
+      resultado: function () { var t = gerar(); return t === null ? '' : t; }
+    };
+  }
+
+  function vexport(dados, formato, nome) {
+    // também aceita Inputs.vexport("csv", "nome"), sem dados: a interface mostra "No Data"
+    if (typeof dados === 'string' && FORMATOS_VEX[dados.trim().toLowerCase()] && arguments.length <= 2) {
+      console.warn('Inputs.vexport: faltam os dados. Use Inputs.vexport(dados, "' + dados + '"' +
+        (formato !== undefined ? ', ' + JSON.stringify(formato) : '') + ').');
+      nome = formato; formato = dados; dados = undefined;
+    }
+    var c = chave('vexport');
+    // se os argumentos escritos na célula mudarem, a interface recomeça com eles
+    var assinatura = JSON.stringify([formato == null ? null : String(formato), nome == null ? null : String(nome)]);
+    var st = estados[c.chave];
+    if (!st || st.assinatura !== assinatura) {
+      st = estados[c.chave] = criarVexport(formato, nome);
+      st.assinatura = assinatura;
+    }
+    st.nomear(argumento(c.celula, 'vexport', c.n));
+    st.receber(dados);
+    montar(c.celula, st.el);
+    return st.resultado();
+  }
+
+  // =============================================================================================
+  // Inputs.vselect(dados, tipo, filtro)
+  //   Versão de célula do bloco vselect do Canvas Infinito (selecte, selecta e selectp da DataT).
+  //   Mostra a interface (tipo e filtro) e devolve as linhas de `dados` selecionadas pelo texto
+  //   digitado — todas, se o filtro estiver vazio. O notebook é reexecutado ao trocar o tipo e
+  //   quando o filtro muda (na pausa da digitação ou com Enter).
+  //     dados   array de objetos; a busca olha todas as colunas
+  //     tipo    "exclude" (padrão)  selecte(): linhas com TODAS as palavras
+  //             "add"               selecta(): linhas com QUALQUER uma das palavras
+  //             "regex"             selectp(): linhas que casam com a expressão regular
+  //     filtro  filtro inicial: palavras separadas por espaço ou, no regex, /padrão/i (ou um RegExp)
+  //   Cada palavra é uma expressão regular, como na DataT. Sem dados válidos, devolve [].
+  // =============================================================================================
+
+  var PAUSA_VSL = 200; // ms sem digitar antes de aplicar o filtro
+
+  var CSS_VSL =
+    '.vsl{display:grid;grid-template-columns:minmax(0,1fr) 28px;gap:8px;padding:6px 0;max-width:640px;' +
+      'color:var(--theme-text,#242424);font:12px/14px ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}' +
+    '.vsl [hidden]{display:none!important}' +
+    '.vsl select,.vsl input,.vsl button{width:100%;height:28px;margin:0;padding:0 6px;font:inherit;color:var(--theme-text,#242424);' +
+      'background:var(--theme-bg,#fff);border:1px solid var(--theme-text,#242424);border-radius:0;box-sizing:border-box}' +
+    '.vsl-tipo{grid-column:1/-1}' +
+    '.vsl hr{grid-column:1/-1;width:100%;height:0;margin:1px 0;border:0;border-top:1px solid var(--theme-line,#ddd)}' +
+    '.vsl input::placeholder{color:var(--theme-muted,#888);opacity:1}' +
+    '.vsl .vsl-cod{padding:0;display:flex;align-items:center;justify-content:center;cursor:pointer;background:transparent;' +
+      'color:var(--theme-muted,#888);border-color:var(--theme-line,#ddd)}' +
+    '.vsl .vsl-cod:hover,.vsl .vsl-cod.on{color:var(--theme-text,#242424);border-color:var(--theme-text,#242424)}' +
+    '.vsl-info{grid-column:1/-1;line-height:16px;color:var(--theme-muted,#888);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+    '.vsl-codigo{grid-column:1/-1;margin:0;padding:6px 8px;border-left:2px solid var(--theme-line,#ddd);color:var(--theme-text,#242424);' +
+      'font:12px/18px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;user-select:text;-webkit-user-select:text}';
+
+  function injetarCSSVsl() {
+    if (document.getElementById('vsl-css')) return;
+    var s = document.createElement('style');
+    s.id = 'vsl-css'; s.textContent = CSS_VSL;
+    document.head.appendChild(s);
+  }
+
+  // ---- cópias das funções da DataT, para funcionar também sem ela ----
+  const selectDataT = function (arr, fun, arr2) {
+    let newarr = [];
+    for (let i = 0; i < arr.length; i++) {
+      fun(newarr, arr[i], arr2);
+    }
+    return newarr;
+  };
+
+  const patterncheck = function (n, arr, patt) {
+    let mark = false;
+    for (let k = 0; k < Object.keys(arr).length; k++) {
+      if (patt.test(arr[Object.keys(arr)[k]])) {
+        mark = true;
+      }
+    }
+    if (mark) {
+      n.push(arr);
+    }
+  };
+
+  const selectp = function (oldarray, patt) {
+    return selectDataT(oldarray, patterncheck, patt);
+  };
+
+  const multipatterncheck_add = function (n, arr, patt) {
+    if (patt != "" || typeof patt != "undefined") {
+      let mark = false;
+      let multipatt = patt.split(" ");
+      let regextrans = "";
+      for (let m = 0; m < multipatt.length; m++) {
+        for (let k = 0; k < Object.keys(arr).length; k++) {
+          regextrans = new RegExp(multipatt[m], "i");
+          if (regextrans.test(arr[Object.keys(arr)[k]])) {
+            mark = true;
+          }
+        }
+      }
+      if (mark) {
+        n.push(arr);
+      }
+    } else {
+      n.push(arr);
+    }
+  };
+
+  const selecta = function (oldarray, str) {
+    return selectDataT(oldarray, multipatterncheck_add, str);
+  };
+
+  const multipatterncheck_exclude = function (n, arr, patt) {
+    if (patt != "" || typeof patt != "undefined") {
+      let multipatt = patt.split(" ");
+      let regextrans = "";
+      let allcheck = [];
+      let mark = true;
+      for (let i = 0; i < multipatt.length; i++) {
+        allcheck[multipatt[i]] = false;
+      }
+      for (let k = 0; k < Object.keys(arr).length; k++) {
+        for (let m = 0; m < multipatt.length; m++) {
+          regextrans = new RegExp(multipatt[m], "i");
+          if (regextrans.test(arr[Object.keys(arr)[k]])) {
+            allcheck[multipatt[m]] = true;
+          }
+        }
+      }
+      for (let i = 0; i < multipatt.length; i++) {
+        if (allcheck[multipatt[i]] == false) {
+          mark = false;
+        }
+      }
+      if (mark) {
+        n.push(arr);
+      }
+    } else {
+      n.push(arr);
+    }
+  };
+
+  const selecte = function (oldarray, str) {
+    return selectDataT(oldarray, multipatterncheck_exclude, str);
+  };
+
+  // preparar(texto) devolve o segundo argumento da função e como ele se escreve em código;
+  // dá erro se houver uma expressão regular inválida
+  function palavrasVsl(texto) {
+    var t = texto.trim().replace(/\s+/g, ' ');
+    t.split(' ').forEach(function (p) { new RegExp(p, 'i'); });
+    return { valor: t, codigo: JSON.stringify(t) };
+  }
+  function regexVsl(texto) {
+    var t = texto.trim(), m = /^\/(.+)\/([dgimsuvy]*)$/.exec(t);
+    var r = m ? new RegExp(m[1], m[2].replace(/[gy]/g, '')) : new RegExp(t, 'i');
+    return { valor: r, codigo: String(r) };
+  }
+  var TIPOS_VSL = {
+    exclude: { nome: 'selecte', filtrar: selecte, preparar: palavrasVsl, dica: 'all of these words' },
+    add: { nome: 'selecta', filtrar: selecta, preparar: palavrasVsl, dica: 'any of these words' },
+    regex: { nome: 'selectp', filtrar: selectp, preparar: regexVsl, dica: '/pattern/i' }
+  };
+  // null se o tipo não for reconhecido
+  function tipoVsl(t) {
+    t = String(t).trim().toLowerCase();
+    for (var k in TIPOS_VSL) if (t === k || t === TIPOS_VSL[k].nome) return k;
+    return null;
+  }
+  function lerTipoVsl(t, filtro) {
+    if (t === undefined || t === null || t === '') return filtro instanceof RegExp ? 'regex' : 'exclude';
+    var k = tipoVsl(t);
+    if (k) return k;
+    console.warn('Inputs.vselect: tipo "' + t + '" desconhecido. Use "exclude", "add" ou "regex".');
+    return 'exclude';
+  }
+
+  function tabularVsl(d) {
+    return Array.isArray(d) && d.length > 0 &&
+      d.every(function (r) { return r !== null && typeof r === 'object' && !Array.isArray(r); });
+  }
+
+  // ---- uma interface vselect (vive entre execuções do notebook) ----
+  function criarVselect(tipoInicial, filtroInicial) {
+    injetarCSSVsl();
+    var el = document.createElement('div');
+    el.className = 'vsl';
+    el.innerHTML =
+      '<select class="vsl-tipo" aria-label="Tipo de seleção"><option value="exclude">Exclude</option><option value="add">Add</option><option value="regex">Regex</option></select>' +
+      '<hr>' +
+      '<input type="text" class="vsl-filtro" aria-label="Filtro" spellcheck="false" autocomplete="off" autocapitalize="off">' +
+      '<button type="button" class="vsl-cod" title="Mostrar a chamada equivalente na DataT">' +
+        '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" ' +
+        'stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 4 1.5 8l4 4M10.5 4l4 4-4 4"/></svg></button>' +
+      '<div class="vsl-info" role="status"></div>' +
+      '<pre class="vsl-codigo" hidden></pre>';
+    var q = function (c) { return el.querySelector('.vsl-' + c); };
+    var elTipo = q('tipo'), elFiltro = q('filtro'), elInfo = q('info'), elBtCod = q('cod'), elCodigo = q('codigo');
+    elTipo.value = lerTipoVsl(tipoInicial, filtroInicial);
+    elFiltro.value = filtroInicial === undefined || filtroInicial === null ? '' : String(filtroInicial);
+
+    var dados = null, aviso = 'No Data';  // aviso: o que mostrar quando não há tabela válida
+    var ultimoDado, ultimo = [];          // última entrada recebida e último resultado válido
+    var espera = 0, nomeArr = 'arr';
+
+    function tipo() { return TIPOS_VSL[elTipo.value]; }
+    function preparar() { try { return tipo().preparar(elFiltro.value); } catch (e) { return null; } }
+
+    // ---- código equivalente na DataT ----
+    function atualizarCodigo() {
+      if (elCodigo.hidden) return;
+      var p = preparar();
+      elCodigo.textContent = p ? tipo().nome + '(' + nomeArr + ', ' + p.codigo + ')' : '// Invalid Pattern';
+    }
+    elBtCod.addEventListener('click', function () {
+      elCodigo.hidden = !elCodigo.hidden;
+      elBtCod.classList.toggle('on', !elCodigo.hidden);
+      atualizarCodigo();
+    });
+
+    // ---- mudanças na interface: a variável recebe a nova seleção ----
+    function aplicar() {
+      clearTimeout(espera); espera = 0;
+      elFiltro.placeholder = tipo().dica;
+      atualizarCodigo();
+      if (!preparar()) { // filtro ainda incompleto (ex.: um parêntese aberto): espera o resto
+        if (dados) elInfo.textContent = 'Invalid Pattern';
+        return;
+      }
+      reexecutar();
+    }
+    elTipo.addEventListener('change', aplicar);
+    elFiltro.addEventListener('input', function () {
+      clearTimeout(espera);
+      espera = setTimeout(aplicar, PAUSA_VSL);
+    });
+    elFiltro.addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.isComposing) aplicar(); });
+
+    // ---- execução do notebook ----
+    function receber(d) {
+      var novos = d !== ultimoDado;
+      ultimoDado = d;
+      dados = tabularVsl(d) ? d : null;
+      aviso = d === undefined || d === null || (Array.isArray(d) && !d.length) ? 'No Data' : 'Wrong Data Format';
+      elFiltro.placeholder = tipo().dica;
+      atualizarCodigo();
+      if (!dados) { elInfo.textContent = aviso; ultimo = []; return; }
+      var p = preparar();
+      if (!p) {
+        // filtro inválido: mantém o último resultado; com dados novos, esvazia, para não deixar
+        // adiante linhas dos dados antigos
+        elInfo.textContent = 'Invalid Pattern';
+        if (novos) ultimo = [];
+        return;
+      }
+      ultimo = tipo().filtrar(dados, p.valor);
+      elInfo.textContent = ultimo.length + ' de ' + dados.length + (dados.length === 1 ? ' linha' : ' linhas');
+    }
+
+    return {
+      el: el,
+      receber: receber,
+      nomear: function (n) { nomeArr = n; },
+      resultado: function () { return dados ? ultimo : []; }
+    };
+  }
+
+  function vselect(dados, tipo, filtro) {
+    // também aceita Inputs.vselect("add", "mesa"), sem dados: a interface mostra "No Data"
+    if (typeof dados === 'string' && tipoVsl(dados) && arguments.length <= 2) {
+      console.warn('Inputs.vselect: faltam os dados. Use Inputs.vselect(dados, "' + dados + '"' +
+        (tipo !== undefined ? ', ' + JSON.stringify(String(tipo)) : '') + ').');
+      filtro = tipo; tipo = dados; dados = undefined;
+    }
+    var c = chave('vselect');
+    // se os argumentos escritos na célula mudarem, a interface recomeça com eles
+    var assinatura = JSON.stringify([tipo == null ? null : String(tipo), filtro == null ? null : String(filtro)]);
+    var st = estados[c.chave];
+    if (!st || st.assinatura !== assinatura) {
+      st = estados[c.chave] = criarVselect(tipo, filtro);
+      st.assinatura = assinatura;
+    }
+    st.nomear(argumento(c.celula, 'vselect', c.n));
+    st.receber(dados);
+    montar(c.celula, st.el);
+    return st.resultado();
+  }
+
+  window.Inputs = Object.assign(window.Inputs || {}, { vbtwfilter: vbtwfilter, vexport: vexport, vselect: vselect });
 })();
 </script>
 
@@ -1882,6 +2347,14 @@ display(quadrados);`,
 
   function render() {
     refreshGlobalCss();
+    // se o foco estiver dentro de um Inputs (ex.: digitando um filtro), ele volta ao fim do render
+    const focoAtivo = document.activeElement;
+    const focoInput = focoAtivo && focoAtivo.closest && focoAtivo.closest(".omni-live") ? {
+      el: focoAtivo,
+      inicio: typeof focoAtivo.selectionStart === "number" ? focoAtivo.selectionStart : null,
+      fim: typeof focoAtivo.selectionEnd === "number" ? focoAtivo.selectionEnd : null
+    } : null;
+
     root.innerHTML = "";
 
     cells.forEach((cell, index) => {
@@ -2174,6 +2647,13 @@ display(quadrados);`,
 
       updateHighlight();
     });
+
+    if (focoInput && focoInput.el.isConnected) {
+      focoInput.el.focus({ preventScroll: true });
+      if (focoInput.inicio !== null) {
+        try { focoInput.el.setSelectionRange(focoInput.inicio, focoInput.fim); } catch {}
+      }
+    }
   }
 
   /*
