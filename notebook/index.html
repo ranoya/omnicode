@@ -449,7 +449,13 @@
      texto gerado em CSV ou JSON. formato ("csv" ou "json") e nome são opcionais.
      let linhas = Inputs.vselect(dados, tipo, filtro)
      Mostra a interface do vselect e devolve as linhas selecionadas pelo filtro digitado.
-     tipo ("exclude", "add" ou "regex") e filtro são opcionais. -->
+     tipo ("exclude", "add" ou "regex") e filtro são opcionais.
+     let comDado = Inputs.vbfilter(dados, coluna)
+     Mostra um select com as colunas e devolve as linhas que têm dado na coluna escolhida.
+     coluna é opcional e define a coluna inicial.
+     let achadas = Inputs.vcfilter(dados, coluna, filtro)
+     Mostra um select com as colunas e um campo para o critério (texto ou /regex/) e devolve as
+     linhas em que a coluna casa com o critério. coluna e filtro são opcionais. -->
 <script>
 (function () {
   'use strict';
@@ -1242,7 +1248,335 @@
     return st.resultado();
   }
 
-  window.Inputs = Object.assign(window.Inputs || {}, { vbtwfilter: vbtwfilter, vexport: vexport, vselect: vselect });
+  // =============================================================================================
+  // Inputs.vbfilter(dados, coluna)
+  //   Versão de célula do bloco vbfilter do Canvas Infinito (bfilter da DataT). Mostra um select
+  //   com as colunas e devolve as linhas de `dados` que têm dado na coluna escolhida. Trocar a
+  //   coluna reexecuta o notebook.
+  //     dados   array de objetos; as linhas não precisam ter todas os mesmos elementos (o select
+  //             lista as colunas encontradas em qualquer uma, e elemento ausente conta como sem dado)
+  //     coluna  coluna inicial; se não existir nos dados, vale a primeira
+  //   Conta como sem dado: "", null e undefined (0 e false ficam). Sem dados válidos, devolve [].
+  // =============================================================================================
+
+  var CSS_VBL =
+    '.vbl{display:grid;grid-template-columns:minmax(0,1fr) 28px;gap:8px;padding:6px 0;max-width:640px;' +
+      'color:var(--theme-text,#242424);font:12px/14px ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}' +
+    '.vbl [hidden]{display:none!important}' +
+    '.vbl select,.vbl button{width:100%;height:28px;margin:0;padding:0 6px;font:inherit;color:var(--theme-text,#242424);' +
+      'background:var(--theme-bg,#fff);border:1px solid var(--theme-text,#242424);border-radius:0;box-sizing:border-box}' +
+    '.vbl select:disabled{opacity:.4}' +
+    '.vbl .vbl-cod{padding:0;display:flex;align-items:center;justify-content:center;cursor:pointer;background:transparent;' +
+      'color:var(--theme-muted,#888);border-color:var(--theme-line,#ddd)}' +
+    '.vbl .vbl-cod:hover,.vbl .vbl-cod.on{color:var(--theme-text,#242424);border-color:var(--theme-text,#242424)}' +
+    '.vbl-info{grid-column:1/-1;line-height:16px;color:var(--theme-muted,#888);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+    '.vbl-codigo{grid-column:1/-1;margin:0;padding:6px 8px;border-left:2px solid var(--theme-line,#ddd);color:var(--theme-text,#242424);' +
+      'font:12px/18px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;user-select:text;-webkit-user-select:text}';
+
+  function injetarCSSVbl() {
+    if (document.getElementById('vbl-css')) return;
+    var s = document.createElement('style');
+    s.id = 'vbl-css'; s.textContent = CSS_VBL;
+    document.head.appendChild(s);
+  }
+
+  // ---- cópia da bfilter() da DataT, para funcionar também sem ela ----
+  const bfilter = function (arr, crit) {
+    let newarr = [];
+    let c = 0;
+    for (let k = 0; k < arr.length; k++) {
+      if (arr[k][crit] !== "" && arr[k][crit] != undefined) {
+        newarr[c] = {};
+        newarr[c] = arr[k];
+        c++;
+      }
+    }
+    return newarr;
+  };
+
+  // colunas encontradas em qualquer linha, ou null se não for um array de objetos
+  function colunasVbl(d) {
+    if (!Array.isArray(d)) return null;
+    var achadas = new Set();
+    for (var i = 0; i < d.length; i++) {
+      var r = d[i];
+      if (r === null || typeof r !== 'object' || Array.isArray(r)) return null;
+      for (var k of Object.keys(r)) achadas.add(k);
+    }
+    return achadas.size ? Array.from(achadas) : null;
+  }
+
+  // ---- uma interface vbfilter (vive entre execuções do notebook) ----
+  function criarVbfilter(colInicial) {
+    injetarCSSVbl();
+    var el = document.createElement('div');
+    el.className = 'vbl';
+    el.innerHTML =
+      '<select class="vbl-col" aria-label="Coluna" disabled></select>' +
+      '<button type="button" class="vbl-cod" title="Mostrar a chamada equivalente na DataT">' +
+        '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" ' +
+        'stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 4 1.5 8l4 4M10.5 4l4 4-4 4"/></svg></button>' +
+      '<div class="vbl-info" role="status">No Data</div>' +
+      '<pre class="vbl-codigo" hidden></pre>';
+    var q = function (c) { return el.querySelector('.vbl-' + c); };
+    var elCol = q('col'), elInfo = q('info'), elBtCod = q('cod'), elCodigo = q('codigo');
+
+    var dados = null, resultado = [], colsAtuais = '';
+    var col = colInicial === undefined || colInicial === null ? null : String(colInicial);
+    var nomeArr = 'arr';
+
+    function atualizarCodigo() {
+      if (!elCodigo.hidden) elCodigo.textContent = dados ? 'bfilter(' + nomeArr + ', ' + JSON.stringify(col) + ')' : '// ' + elInfo.textContent;
+    }
+    elBtCod.addEventListener('click', function () {
+      elCodigo.hidden = !elCodigo.hidden;
+      elBtCod.classList.toggle('on', !elCodigo.hidden);
+      atualizarCodigo();
+    });
+
+    function semTabela(msg) {
+      dados = null; resultado = []; colsAtuais = '';
+      elCol.textContent = '';
+      elCol.disabled = true;
+      elInfo.textContent = msg;
+      atualizarCodigo();
+    }
+    function receber(d) {
+      if (d === undefined || d === null || (Array.isArray(d) && !d.length)) return semTabela('No Data');
+      var cols = colunasVbl(d);
+      if (!cols) return semTabela('Wrong Data Format');
+      dados = d;
+      if (cols.indexOf(col) === -1) col = cols[0]; // a coluna escolhida continua valendo se ainda existir
+      var assinatura = JSON.stringify(cols);
+      if (assinatura !== colsAtuais) { // só refaz a lista se as colunas mudaram
+        colsAtuais = assinatura;
+        elCol.textContent = '';
+        cols.forEach(function (c) { elCol.add(new Option(c, c)); });
+      }
+      elCol.value = col;
+      elCol.disabled = false;
+      resultado = bfilter(dados, col);
+      elInfo.textContent = resultado.length + ' de ' + dados.length + (dados.length === 1 ? ' linha' : ' linhas');
+      atualizarCodigo();
+    }
+    // trocar a coluna muda o valor da variável: reexecuta o notebook
+    elCol.addEventListener('change', function () { col = elCol.value; reexecutar(); });
+
+    return {
+      el: el,
+      receber: receber,
+      nomear: function (n) { nomeArr = n; },
+      resultado: function () { return dados ? resultado : []; }
+    };
+  }
+
+  function vbfilter(dados, coluna) {
+    // também aceita Inputs.vbfilter("coluna"), sem dados: a interface mostra "No Data"
+    if (typeof dados === 'string' && arguments.length === 1) {
+      console.warn('Inputs.vbfilter: faltam os dados. Use Inputs.vbfilter(dados, ' + JSON.stringify(dados) + ').');
+      coluna = dados; dados = undefined;
+    }
+    var c = chave('vbfilter');
+    // se a coluna escrita na célula mudar, a interface recomeça com ela
+    var assinatura = JSON.stringify([coluna == null ? null : String(coluna)]);
+    var st = estados[c.chave];
+    if (!st || st.assinatura !== assinatura) {
+      st = estados[c.chave] = criarVbfilter(coluna);
+      st.assinatura = assinatura;
+    }
+    st.nomear(argumento(c.celula, 'vbfilter', c.n));
+    st.receber(dados);
+    montar(c.celula, st.el);
+    return st.resultado();
+  }
+
+  // =============================================================================================
+  // Inputs.vcfilter(dados, coluna, filtro)
+  //   Versão de célula do bloco vcfilter do Canvas Infinito (cfilter da DataT). Mostra um select
+  //   com as colunas e um campo para o critério, e devolve as linhas de `dados` em que a coluna
+  //   escolhida contém o texto (ou casa com a expressão regular). O notebook é reexecutado ao
+  //   trocar a coluna e quando o critério muda (na pausa da digitação ou com Enter).
+  //     dados   array de objetos; as linhas não precisam ter todas os mesmos elementos
+  //     coluna  coluna inicial; se não existir nos dados, vale a primeira
+  //     filtro  critério inicial: texto ou expressão regular (string "/^mesa/" ou RegExp)
+  //   O texto é sempre lido como expressão regular, sem diferenciar maiúsculas, como na cfilter.
+  //   Linhas sem dado na coluna ("", null e undefined) ficam sempre de fora, mesmo com o filtro
+  //   vazio (0 e false são dados). Sem dados válidos, devolve [].
+  // =============================================================================================
+
+  var CSS_VCF =
+    '.vcf{display:grid;grid-template-columns:minmax(0,1fr) 28px;gap:8px;padding:6px 0;max-width:640px;' +
+      'color:var(--theme-text,#242424);font:12px/14px ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}' +
+    '.vcf [hidden]{display:none!important}' +
+    '.vcf select,.vcf input,.vcf button{width:100%;height:28px;margin:0;padding:0 6px;font:inherit;color:var(--theme-text,#242424);' +
+      'background:var(--theme-bg,#fff);border:1px solid var(--theme-text,#242424);border-radius:0;box-sizing:border-box}' +
+    '.vcf select:disabled{opacity:.4}' +
+    '.vcf-col{grid-column:1/-1}' +
+    '.vcf hr{grid-column:1/-1;width:100%;height:0;margin:1px 0;border:0;border-top:1px solid var(--theme-line,#ddd)}' +
+    '.vcf input::placeholder{color:var(--theme-muted,#888);opacity:1}' +
+    '.vcf .vcf-cod{padding:0;display:flex;align-items:center;justify-content:center;cursor:pointer;background:transparent;' +
+      'color:var(--theme-muted,#888);border-color:var(--theme-line,#ddd)}' +
+    '.vcf .vcf-cod:hover,.vcf .vcf-cod.on{color:var(--theme-text,#242424);border-color:var(--theme-text,#242424)}' +
+    '.vcf-info{grid-column:1/-1;line-height:16px;color:var(--theme-muted,#888);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+    '.vcf-codigo{grid-column:1/-1;margin:0;padding:6px 8px;border-left:2px solid var(--theme-line,#ddd);color:var(--theme-text,#242424);' +
+      'font:12px/18px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;user-select:text;-webkit-user-select:text}';
+
+  function injetarCSSVcf() {
+    if (document.getElementById('vcf-css')) return;
+    var s = document.createElement('style');
+    s.id = 'vcf-css'; s.textContent = CSS_VCF;
+    document.head.appendChild(s);
+  }
+
+  // ---- cópia da cfilter() da DataT, para funcionar também sem ela ----
+  const cfilter = function (arr, crit, regex) {
+    let newarr = [];
+    let patt = new RegExp(regex, "i");
+    let c = 0;
+    for (let k = 0; k < arr.length; k++) {
+      if (
+        arr[k][crit] !== "" &&
+        arr[k][crit] != undefined &&
+        patt.test(arr[k][crit])
+      ) {
+        newarr[c] = {};
+        newarr[c] = arr[k];
+        c++;
+      }
+    }
+    return newarr;
+  };
+
+  // o filtro digitado e como ele se escreve em código; null se a expressão regular for inválida
+  function lerFiltroVcf(texto) {
+    var m = /^\s*\/(.+)\/[a-z]*\s*$/.exec(texto);
+    try {
+      var r = new RegExp(m ? m[1] : texto, 'i');
+      return { valor: m ? m[1] : texto, codigo: m ? String(r) : JSON.stringify(texto) };
+    } catch (e) { return null; }
+  }
+
+  // ---- uma interface vcfilter (vive entre execuções do notebook) ----
+  function criarVcfilter(colInicial, filtroInicial) {
+    injetarCSSVcf();
+    var el = document.createElement('div');
+    el.className = 'vcf';
+    el.innerHTML =
+      '<select class="vcf-col" aria-label="Coluna" disabled></select>' +
+      '<hr>' +
+      '<input type="text" class="vcf-filtro" aria-label="Filtro" placeholder="text or /regex/" spellcheck="false" autocomplete="off" autocapitalize="off">' +
+      '<button type="button" class="vcf-cod" title="Mostrar a chamada equivalente na DataT">' +
+        '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" ' +
+        'stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 4 1.5 8l4 4M10.5 4l4 4-4 4"/></svg></button>' +
+      '<div class="vcf-info" role="status">No Data</div>' +
+      '<pre class="vcf-codigo" hidden></pre>';
+    var q = function (c) { return el.querySelector('.vcf-' + c); };
+    var elCol = q('col'), elFiltro = q('filtro'), elInfo = q('info'), elBtCod = q('cod'), elCodigo = q('codigo');
+    elFiltro.value = filtroInicial === undefined || filtroInicial === null ? '' : String(filtroInicial);
+
+    var dados = null, colsAtuais = '';
+    var col = colInicial === undefined || colInicial === null ? null : String(colInicial);
+    var ultimoDado, ultimo = [];  // última entrada recebida e último resultado válido
+    var espera = 0, nomeArr = 'arr';
+
+    // ---- código equivalente na DataT ----
+    function atualizarCodigo() {
+      if (elCodigo.hidden) return;
+      var f = lerFiltroVcf(elFiltro.value);
+      elCodigo.textContent = dados && f ? 'cfilter(' + nomeArr + ', ' + JSON.stringify(col) + ', ' + f.codigo + ')' : '// ' + elInfo.textContent;
+    }
+    elBtCod.addEventListener('click', function () {
+      elCodigo.hidden = !elCodigo.hidden;
+      elBtCod.classList.toggle('on', !elCodigo.hidden);
+      atualizarCodigo();
+    });
+
+    // ---- mudanças na interface: a variável recebe a nova seleção ----
+    function aplicar() {
+      clearTimeout(espera); espera = 0;
+      if (!lerFiltroVcf(elFiltro.value)) { // filtro ainda incompleto (ex.: um parêntese aberto): espera o resto
+        if (dados) elInfo.textContent = 'Invalid Pattern';
+        atualizarCodigo();
+        return;
+      }
+      reexecutar();
+    }
+    elCol.addEventListener('change', function () { col = elCol.value; aplicar(); });
+    elFiltro.addEventListener('input', function () {
+      clearTimeout(espera);
+      espera = setTimeout(aplicar, PAUSA_VSL);
+    });
+    elFiltro.addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.isComposing) aplicar(); });
+
+    // ---- execução do notebook ----
+    function semTabela(msg) {
+      dados = null; ultimo = []; colsAtuais = '';
+      elCol.textContent = '';
+      elCol.disabled = true;
+      elInfo.textContent = msg;
+      atualizarCodigo();
+    }
+    function receber(d) {
+      var novos = d !== ultimoDado;
+      ultimoDado = d;
+      if (d === undefined || d === null || (Array.isArray(d) && !d.length)) return semTabela('No Data');
+      var cols = colunasVbl(d);
+      if (!cols) return semTabela('Wrong Data Format');
+      dados = d;
+      if (cols.indexOf(col) === -1) col = cols[0]; // a coluna escolhida continua valendo se ainda existir
+      var assinatura = JSON.stringify(cols);
+      if (assinatura !== colsAtuais) { // só refaz a lista se as colunas mudaram
+        colsAtuais = assinatura;
+        elCol.textContent = '';
+        cols.forEach(function (c) { elCol.add(new Option(c, c)); });
+      }
+      elCol.value = col;
+      elCol.disabled = false;
+      var f = lerFiltroVcf(elFiltro.value);
+      if (!f) {
+        // filtro inválido: mantém o último resultado; com dados novos, esvazia, para não deixar
+        // adiante linhas dos dados antigos
+        elInfo.textContent = 'Invalid Pattern';
+        if (novos) ultimo = [];
+      } else {
+        ultimo = cfilter(dados, col, f.valor);
+        elInfo.textContent = ultimo.length + ' de ' + dados.length + (dados.length === 1 ? ' linha' : ' linhas');
+      }
+      atualizarCodigo();
+    }
+
+    return {
+      el: el,
+      receber: receber,
+      nomear: function (n) { nomeArr = n; },
+      resultado: function () { return dados ? ultimo : []; }
+    };
+  }
+
+  function vcfilter(dados, coluna, filtro) {
+    // também aceita Inputs.vcfilter("coluna", "critério"), sem dados: a interface mostra "No Data"
+    if (typeof dados === 'string' && arguments.length <= 2) {
+      console.warn('Inputs.vcfilter: faltam os dados. Use Inputs.vcfilter(dados, ' + JSON.stringify(dados) +
+        (coluna !== undefined ? ', ' + (coluna instanceof RegExp ? String(coluna) : JSON.stringify(String(coluna))) : '') + ').');
+      filtro = coluna; coluna = dados; dados = undefined;
+    }
+    var c = chave('vcfilter');
+    // se os argumentos escritos na célula mudarem, a interface recomeça com eles
+    var assinatura = JSON.stringify([coluna == null ? null : String(coluna), filtro == null ? null : String(filtro)]);
+    var st = estados[c.chave];
+    if (!st || st.assinatura !== assinatura) {
+      st = estados[c.chave] = criarVcfilter(coluna, filtro);
+      st.assinatura = assinatura;
+    }
+    st.nomear(argumento(c.celula, 'vcfilter', c.n));
+    st.receber(dados);
+    montar(c.celula, st.el);
+    return st.resultado();
+  }
+
+  window.Inputs = Object.assign(window.Inputs || {}, {
+    vbtwfilter: vbtwfilter, vexport: vexport, vselect: vselect, vbfilter: vbfilter, vcfilter: vcfilter
+  });
 })();
 </script>
 
