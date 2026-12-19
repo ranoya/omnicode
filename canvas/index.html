@@ -4284,7 +4284,7 @@ if (typeof $_GET['menu'] != 'undefined' && $_GET['menu'] != null && $_GET['menu'
 }
 
 let cpgetcssv = function (v) { 
-    return getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+    return getComputedStyle(document.documentElement).getPropertyValue(v).trim().substring(1);
 }
 
 window.commandpalette = function () {
