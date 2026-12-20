@@ -4945,12 +4945,12 @@ window.opendatttable = function (id, param) {
 window.sqlshowtable = function (ltitulo) {
   
     datatwindex++;
-    rundoc("Dataset " + datatwindex, "openshowtable", { "indice": datatwindex });
+    rundoc("DataT " + datatwindex, "openshowtable", { "indice": datatwindex });
 
-    center("Dataset " + datatwindex);
+    center("DataT " + datatwindex);
 
     if (typeof ltitulo != 'undefined' && ltitulo != null && ltitulo != '') {
-      connect("Dataset " + datatwindex, ltitulo);
+      connect("DataT " + datatwindex, ltitulo);
     }
   
 }
