@@ -4679,6 +4679,31 @@ window.datatgsdata = function (url, ltitulo) {
   
 }
 
+
+window.sqlgsdata = function (url, ltitulo) {
+
+  let u = "https://docs.google.com/spreadsheets/d/1FbY8hPtM8IxEJ26ybMZHpMrHdk-LEm1yuYPiFVwF94U/edit?gid=0#gid=0";
+  if (typeof url != 'undefined' && url != null && url != '') {
+    u = url;
+  }
+  
+
+  gsdata(u, function (dados) {
+
+    datatwindex++;
+    rundoc("DataT " + datatwindex, "opensqlexplorer", { "dadosarr": dados, "indice": datatwindex });
+
+    center("DataT " + datatwindex);
+
+    if (typeof ltitulo != 'undefined' && ltitulo != null && ltitulo != '') {
+      connect("DataT " + datatwindex, ltitulo);
+    }
+    
+
+  });
+  
+}
+
 window.datatexec = function (dados, ltitulo) {
   
     datatwindex++;
