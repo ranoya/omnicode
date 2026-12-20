@@ -4692,6 +4692,19 @@ window.datatexec = function (dados, ltitulo) {
   
 }
 
+window.datatqueryexec = function (dados, ltitulo) {
+  
+    datatwindex++;
+    rundoc("DataT " + datatwindex, "opensqlexplorer", { "dadosarr": dados, "indice": datatwindex });
+
+    center("DataT " + datatwindex);
+
+    if (typeof ltitulo != 'undefined' && ltitulo != null && ltitulo != '') {
+      connect("DataT " + datatwindex, ltitulo);
+    }
+  
+}
+
 window.opendataexplorer = function (id, param) {
 
   let outputdataexplorer = dataout(id);
@@ -4917,7 +4930,8 @@ window.sqlshowtable = function (ltitulo) {
   
 }
 
-window.openshowtable = function (id, param) {
+
+window.opensqlexplorer = function (id, param) {
 
   let outputdataexplorer = dataout(id);
 
@@ -4925,7 +4939,7 @@ window.openshowtable = function (id, param) {
   
     <style>
 
-          .vizshotable {
+          .vizshowtable {
 
             width: 100%;
             background-color: var(--bg, #FFFFFF);
@@ -4967,7 +4981,6 @@ window.openshowtable = function (id, param) {
             font-family: monospace; border: 0;
             font-weight: bolder;
           }
-
     </style>
 
     <div id="datat_${param.indice}" class="vizshowtable"></div>
@@ -4976,32 +4989,24 @@ window.openshowtable = function (id, param) {
 
   `;
 
-  document.getElementById(id).innerHTML = code;
-  document.getElementById(id).style.backgroundColor = "var(--bg, #FFFFFF)";
+      outputdataexplorer.send(param.dadosarr);
+      document.getElementById(id).innerHTML = code;
+      document.getElementById(id).style.backgroundColor = "var(--bg, #FFFFFF)";
+      document.getElementById("datat_" + param.indice).innerHTML = showtable(param.dadosarr, { color: "var(--text)", backgroundColor: "var(--bg)" });
+                              
+  
+  document.getElementById("datatcmd_" + param.indice).addEventListener('keydown', (event) => {
+        
+        let instruc = document.getElementById("datatcmd_" + param.indice).value;
 
-   let entrada = datain(id, {
-        data: function(dados, origem){   // chamada a cada dado novo, de qualquer origem
-            // console.log(dados + " / veio de: " + origem.title);
-            // document.getElementById("recebe").innerHTML = dados;
-       
-            outputdataexplorer.send(dados);
-            document.getElementById("datat_" + param.indice).innerHTML = showtable(dados, { color: "var(--text)", backgroundColor: "var(--bg)" });
-       
-            document.getElementById("datatcmd_" + param.indice).addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') {
 
-                  let cm = document.getElementById("datatcmd_" + param.indice).value;
+          let dataresult = eval('sqlquery(param.dadosarr, "' + instruc + '")');
 
-                  if (event.key === 'Enter') {
-
-                      // datatexec(dataresult, "DataT " + param.indice);
-                      internalsql(id, cm, "Dataset  " + param.indice);
+          datatqueryexec(dataresult, "DataT " + param.indice);
           
-                  }
-            });
-       
-
         }
-    });
+      });
 
 }
 
