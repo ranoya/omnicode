@@ -5022,7 +5022,7 @@ window.opensqlexplorer = function (id, param) {
   
   document.getElementById("datatcmd_" + param.indice).addEventListener('keydown', (event) => {
         
-        let instruc = document.getElementById("datatcmd_" + param.indice).value;
+        let instruc = document.getElementById("datatcmd_" + param.indice).value.replaceAll("\"","'");
 
         if (event.key === 'Enter') {
 
@@ -5107,7 +5107,7 @@ window.openshowtable = function (id, param) {
        
             document.getElementById("datatcmd_" + param.indice).addEventListener('keydown', (event) => {
 
-                  let cm = document.getElementById("datatcmd_" + param.indice).value;
+                  let instruc = document.getElementById("datatcmd_" + param.indice).value.replaceAll("\"","'");
 
                   if (event.key === 'Enter') {
 
