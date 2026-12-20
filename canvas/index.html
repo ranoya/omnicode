@@ -5026,7 +5026,7 @@ window.opensqlexplorer = function (id, param) {
 
         if (event.key === 'Enter') {
 
-          let dataresult = eval('sqlquery(param.dadosarr, "' + instruc + '")');
+          let dataresult = eval(`sqlquery(param.dadosarr, \"${instruc}\")`);
 
           datatqueryexec(dataresult, "DataT " + param.indice);
           
@@ -5111,7 +5111,7 @@ window.openshowtable = function (id, param) {
 
                   if (event.key === 'Enter') {
 
-                      let dataresult = eval('sqlquery(param.dadosarr, "' + instruc + '")');
+                      let dataresult = eval(`sqlquery(param.dadosarr, \"${instruc}\")`);
 
                       datatqueryexec(dataresult, "DataT " + param.indice);
           
