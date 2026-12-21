@@ -4283,6 +4283,12 @@ if (typeof $_GET['menu'] != 'undefined' && $_GET['menu'] != null && $_GET['menu'
    defaultcpurl = $_GET['menu'];
 }
 
+let loadscript = function(url) {
+  let scrjs = document.createElement("script");
+  scrjs.src = url;
+  document.body.appendChild(scrjs);
+}
+
 let cpgetcssv = function (v) { 
     return getComputedStyle(document.documentElement).getPropertyValue(v).trim().substring(1);
 }
