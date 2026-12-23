@@ -455,7 +455,11 @@
      coluna é opcional e define a coluna inicial.
      let achadas = Inputs.vcfilter(dados, coluna, filtro)
      Mostra um select com as colunas e um campo para o critério (texto ou /regex/) e devolve as
-     linhas em que a coluna casa com o critério. coluna e filtro são opcionais. -->
+     linhas em que a coluna casa com o critério. coluna e filtro são opcionais.
+     let convertido = Inputs.vrescale(dados, de, para, coluna)
+     Mostra as duas escalas (bolinhas arrastáveis, números editáveis) e devolve os dados convertidos
+     da escala `de` para a escala `para` (pares como [0, 100]). dados pode ser um número, um array
+     de números ou uma tabela; coluna escolhe a coluna da tabela. Todos, menos dados, são opcionais. -->
 <script>
 (function () {
   'use strict';
@@ -1574,8 +1578,371 @@
     return st.resultado();
   }
 
+  // =============================================================================================
+  // Inputs.vrescale(dados, de, para, coluna)
+  //   Versão de célula do bloco vrescale do Canvas Infinito (rescale da DataT): converte valores
+  //   de uma escala para outra. Cada linha do gráfico é uma escala; as duas bolinhas de cada linha
+  //   são o par de referências, e o polígono liga as referências correspondentes.
+  //     dados   um número, um array de números ou um array de objetos (tabela)
+  //     de      par de referências da escala de origem (linha de cima); sem ele: [0, 100]
+  //     para    par de referências da escala de destino (linha de baixo); sem ele: [0, 100]
+  //     coluna  coluna a converter, quando os dados forem uma tabela; se não existir, vale a
+  //             primeira coluna numérica
+  //   Devolve: o número convertido, o array com cada número convertido, ou as mesmas linhas com a
+  //   coluna convertida. Valores vazios ("", null, undefined) passam como estão. Sem dados válidos,
+  //   devolve []. Arrastar uma bolinha reexecuta o notebook ao soltar; digitar num número, na
+  //   pausa da digitação (ou com Enter); trocar a coluna, na hora.
+  // =============================================================================================
+
+  var PAD_VRS = 10;   // distância das pontas das linhas às bordas (cabe a bolinha)
+  var TOPO_VRS = 30;  // distância das linhas às bordas de cima e de baixo (cabem os números)
+  var seqVrs = 0;
+
+  var CSS_VRS =
+    '.vrs{display:grid;grid-template-columns:minmax(0,1fr) 28px;gap:8px;padding:6px 0;max-width:640px;' +
+      'color:var(--theme-text,#242424);font:12px/14px ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;' +
+      'user-select:none;-webkit-user-select:none}' +
+    '.vrs [hidden]{display:none!important}' +
+    '.vrs-col{grid-column:1/-1;width:100%;height:28px;margin:0;padding:0 6px;font:inherit;color:var(--theme-text,#242424);' +
+      'background:var(--theme-bg,#fff);border:1px solid var(--theme-text,#242424);border-radius:0;box-sizing:border-box}' +
+    '.vrs-palco{grid-column:1/-1;position:relative;height:130px;touch-action:none;overflow:hidden}' +
+    '.vrs-palco>svg{position:absolute;inset:0;width:100%;height:100%;display:block;overflow:visible}' +
+    '.vrs-rot{position:absolute;inset:0;pointer-events:none}' +
+    '.vrs-rot>*{position:absolute;height:18px;line-height:16px;font:inherit;font-variant-numeric:tabular-nums;white-space:nowrap;box-sizing:border-box}' +
+    '.vrs-ref{pointer-events:auto;margin:0;padding:0 2px;color:var(--theme-accent,#4b72d8);background:transparent;border:1px solid transparent;' +
+      'border-radius:0;outline:none;text-align:center;cursor:text}' +
+    '.vrs-ref:hover{border-bottom-color:var(--theme-accent,#4b72d8)}' +
+    '.vrs-ref:focus{color:var(--theme-text,#242424);background:var(--theme-bg,#fff);border-color:var(--theme-text,#242424);' +
+      'user-select:text;-webkit-user-select:text}' +
+    '.vrs-val{padding:1px 3px;font-weight:600}' +
+    '.vrs-info{align-self:center;line-height:16px;color:var(--theme-muted,#888);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+    '.vrs-cod{width:28px;height:28px;margin:0;padding:0;display:flex;align-items:center;justify-content:center;cursor:pointer;' +
+      'background:transparent;color:var(--theme-muted,#888);border:1px solid var(--theme-line,#ddd);border-radius:0;box-sizing:border-box}' +
+    '.vrs-cod:hover,.vrs-cod.on{color:var(--theme-text,#242424);border-color:var(--theme-text,#242424)}' +
+    '.vrs-codigo{grid-column:1/-1;margin:0;padding:6px 8px;border-left:2px solid var(--theme-line,#ddd);color:var(--theme-text,#242424);' +
+      'font:12px/18px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre;overflow-x:auto;user-select:text;-webkit-user-select:text}';
+
+  function injetarCSSVrs() {
+    if (document.getElementById('vrs-css')) return;
+    var s = document.createElement('style');
+    s.id = 'vrs-css'; s.textContent = CSS_VRS;
+    document.head.appendChild(s);
+  }
+
+  // ---- cópia da rescale() da DataT, para funcionar também sem ela ----
+  const rescale = function ([a, b], [c, d]) {
+    return function (e) {
+      return ((e - a) / (b - a)) * (d - c) + c;
+    };
+  };
+
+  function vazioVrs(v) { return v === '' || v === null || v === undefined; }
+  function serveVrs(v) { return vazioVrs(v) || !isNaN(num(v)); }
+
+  function lerParVrs(p, nome) {
+    if (p === undefined || p === null) return [0, 100];
+    if (Array.isArray(p) && p.length === 2 && !isNaN(num(p[0])) && !isNaN(num(p[1]))) return [num(p[0]), num(p[1])];
+    console.warn('Inputs.vrescale: "' + nome + '" deve ser um par de números, como [0, 100]. Usando [0, 100].');
+    return [0, 100];
+  }
+
+  // número, lista de valores simples, tabela (array de objetos), vazio ou errado
+  function classificarVrs(d) {
+    if (d === undefined || d === null || (Array.isArray(d) && !d.length)) return 'vazio';
+    if (!Array.isArray(d)) return isNaN(num(d)) ? 'errado' : 'numero';
+    if (d.every(function (v) { return v === null || typeof v !== 'object'; })) return 'lista';
+    if (d.every(function (v) { return v !== null && typeof v === 'object' && !Array.isArray(v); })) return 'tabela';
+    return 'errado';
+  }
+  function colunasVrs(d) {
+    var achadas = new Set();
+    d.forEach(function (r) { Object.keys(r).forEach(function (k) { achadas.add(k); }); });
+    return Array.from(achadas);
+  }
+  function colunaNumericaVrs(d, c) {
+    return d.every(function (r) { return serveVrs(r[c]); }) && d.some(function (r) { return !vazioVrs(r[c]); });
+  }
+
+  // ---- uma interface vrescale (vive entre execuções do notebook) ----
+  function criarVrescale(deInicial, paraInicial, colInicial) {
+    injetarCSSVrs();
+    var pat = 'vrs-pat-' + (++seqVrs);
+    var el = document.createElement('div');
+    el.className = 'vrs';
+    el.innerHTML =
+      '<select class="vrs-col" aria-label="Coluna" hidden></select>' +
+      '<div class="vrs-palco"><svg aria-hidden="true"></svg><div class="vrs-rot">' +
+        '<input class="vrs-ref" aria-label="Origem, referência 1" spellcheck="false" autocomplete="off">' +
+        '<input class="vrs-ref" aria-label="Origem, referência 2" spellcheck="false" autocomplete="off">' +
+        '<input class="vrs-ref" aria-label="Destino, referência 1" spellcheck="false" autocomplete="off">' +
+        '<input class="vrs-ref" aria-label="Destino, referência 2" spellcheck="false" autocomplete="off">' +
+        '<span class="vrs-val" hidden></span><span class="vrs-val" hidden></span>' +
+      '</div></div>' +
+      '<div class="vrs-info" role="status">No Data</div>' +
+      '<button type="button" class="vrs-cod" title="Mostrar o código: a rescale da DataT com os parâmetros atuais">' +
+        '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" ' +
+        'stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 4 1.5 8l4 4M10.5 4l4 4-4 4"/></svg></button>' +
+      '<pre class="vrs-codigo" hidden></pre>';
+    var elCol = el.querySelector('.vrs-col'), palco = el.querySelector('.vrs-palco'), svg = palco.querySelector('svg');
+    var elInfo = el.querySelector('.vrs-info'), elBtCod = el.querySelector('.vrs-cod'), elCodigo = el.querySelector('.vrs-codigo');
+    var rotRef = el.querySelectorAll('.vrs-ref'), rotVal = el.querySelectorAll('.vrs-val');
+
+    var refs = [lerParVrs(deInicial, 'de'), lerParVrs(paraInicial, 'para')]; // [linha][bolinha]
+    var dom = [[0, 1], [0, 1]];          // trecho mostrado em cada linha (o mesmo nas duas)
+    var dado, tipo = 'vazio', col = colInicial === undefined || colInicial === null ? null : String(colInicial);
+    var ultimoDado, ultimo = [], colsAtuais = '';
+    var arrasto = null, editando = -1, antesDeEditar = 0, espera = 0, nomeArr = 'arr';
+    var aplicada = '';                   // parâmetros usados na última execução do notebook
+
+    function escalaValida() { return refs[0][0] !== refs[0][1]; }
+    function conv() { return rescale(refs[0], refs[1]); }
+    function dadoValido() {
+      if (tipo === 'numero') return true;
+      if (tipo === 'lista') return dado.every(serveVrs);
+      if (tipo === 'tabela') return dado.every(function (r) { return serveVrs(r[col]); });
+      return false;
+    }
+    function valorUnico() {
+      if (tipo !== 'numero' || !escalaValida()) return null;
+      var v = num(dado);
+      return [v, conv()(v)];
+    }
+    function assinatura() { return JSON.stringify([refs, col]); }
+
+    // ---- escala das linhas: as duas usam a mesma régua, do menor ao maior valor em jogo ----
+    function ajustar() {
+      var u = valorUnico(), vs = refs[0].concat(refs[1], u || []);
+      var lo = Math.min.apply(null, vs), hi = Math.max.apply(null, vs);
+      var amp = hi - lo || Math.abs(hi) || 1;
+      dom[0] = dom[1] = [lo - amp * 0.06, hi + amp * 0.06];
+    }
+    function largura() { return palco.offsetWidth; }
+    function X(l, v) { var d = dom[l]; return PAD_VRS + (v - d[0]) / (d[1] - d[0]) * (largura() - 2 * PAD_VRS); }
+    function Y(l) { return l === 0 ? TOPO_VRS : palco.offsetHeight - TOPO_VRS; }
+
+    // ---- desenho ----
+    function colocar(itens, topo, W) { // números lado a lado, sem se sobrepor, dentro do palco
+      itens.forEach(function (i) { i.w = i.el.offsetWidth; i.x = i.cx - i.w / 2; });
+      itens.sort(function (a, b) { return a.cx - b.cx; });
+      var k, lim;
+      for (k = 1; k < itens.length; k++) itens[k].x = Math.max(itens[k].x, itens[k - 1].x + itens[k - 1].w + 4);
+      for (k = itens.length - 1, lim = W; k >= 0; k--) { itens[k].x = Math.min(itens[k].x, lim - itens[k].w); lim = itens[k].x - 4; }
+      for (k = 0, lim = 0; k < itens.length; k++) { itens[k].x = Math.max(itens[k].x, lim); lim = itens[k].x + itens[k].w + 4; }
+      itens.forEach(function (i) { i.el.style.left = i.x + 'px'; i.el.style.top = topo + 'px'; });
+    }
+    function desenhar() {
+      atualizarCodigo();
+      var W = largura(), H = palco.offsetHeight;
+      if (!W || !H) return; // ainda fora da página: redesenha quando for montada
+      var y0 = Y(0), y1 = Y(1), u = valorUnico();
+      var a = refs[0].map(function (v) { return X(0, v); }), b = refs[1].map(function (v) { return X(1, v); });
+      var s = '';
+      s += '<defs><pattern id="' + pat + '" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">' +
+        '<rect width="1" height="4" style="fill:var(--theme-accent,#4b72d8)"/></pattern></defs>';
+      s += '<polygon points="' + [a[0], y0, a[1], y0, b[1], y1, b[0], y1].join(' ') + '" fill="url(#' + pat + ')" ' +
+        'style="stroke:var(--theme-accent,#4b72d8);stroke-width:1;stroke-linejoin:round"/>';
+      s += '<line x1="' + PAD_VRS + '" x2="' + (W - PAD_VRS) + '" y1="' + y0 + '" y2="' + y0 + '" style="stroke:var(--theme-text,#242424);stroke-width:1"/>';
+      s += '<line x1="' + PAD_VRS + '" x2="' + (W - PAD_VRS) + '" y1="' + y1 + '" y2="' + y1 + '" style="stroke:var(--theme-text,#242424);stroke-width:1"/>';
+      if (u) {
+        var ux = [X(0, u[0]), X(1, u[1])];
+        s += '<line x1="' + ux[0] + '" y1="' + y0 + '" x2="' + ux[1] + '" y2="' + y1 + '" style="stroke:var(--theme-text,#242424);stroke-width:2.5"/>';
+        ux.forEach(function (x, l) { s += '<circle cx="' + x + '" cy="' + Y(l) + '" r="5" style="fill:var(--theme-text,#242424);stroke:var(--theme-bg,#fff);stroke-width:1.5"/>'; });
+      }
+      [a, b].forEach(function (xs, l) {
+        xs.forEach(function (x) { s += '<circle cx="' + x + '" cy="' + Y(l) + '" r="6" style="fill:var(--theme-accent,#4b72d8);stroke:var(--theme-bg,#fff);stroke-width:1.5"/>'; });
+      });
+      svg.innerHTML = s;
+
+      // números: referências em cor de destaque (editáveis), valor e resultado em negrito
+      rotRef.forEach(function (r, i) {
+        if (i !== editando) r.value = texto(refs[i >> 1][i & 1]);
+        r.style.width = Math.max(2, r.value.length) + 1.5 + 'ch';
+      });
+      rotVal.forEach(function (r, l) { r.hidden = !u; if (u) r.textContent = texto(u[l]); });
+      [0, 1].forEach(function (l) {
+        var itens = [0, 1].map(function (k) { return { el: rotRef[l * 2 + k], cx: X(l, refs[l][k]) }; });
+        if (u) itens.push({ el: rotVal[l], cx: X(l, u[l]) });
+        colocar(itens, l === 0 ? y0 - 24 : y1 + 6, W);
+      });
+    }
+
+    // ---- código equivalente na DataT ----
+    function codigo() {
+      var c = 'let conv = rescale([' + refs[0].map(literal).join(', ') + '], [' + refs[1].map(literal).join(', ') + ']);';
+      if (!escalaValida() || tipo === 'vazio' || !dadoValido()) return c;
+      if (tipo === 'numero') return c + '\nlet result = conv(' + nomeArr + ');';
+      var arr = nomeArr;
+      var lp = '\nlet newarr = [];\nfor (let i = 0; i < ' + arr + '.length; i++) {\n';
+      if (tipo === 'lista') return c + lp + '  newarr[i] = ' + arr + '[i] === "" || ' + arr + '[i] == null ? ' + arr + '[i] : conv(' + arr + '[i]);\n}';
+      var v = arr + '[i][' + JSON.stringify(col) + ']';
+      return c + lp + '  newarr[i] = Object.assign({}, ' + arr + '[i]);\n' +
+        '  if (' + v + ' !== "" && ' + v + ' != undefined) newarr[i][' + JSON.stringify(col) + '] = conv(' + v + ');\n}';
+    }
+    function atualizarCodigo() { if (!elCodigo.hidden) elCodigo.textContent = codigo(); }
+    elBtCod.addEventListener('click', function () {
+      elCodigo.hidden = !elCodigo.hidden;
+      elBtCod.classList.toggle('on', !elCodigo.hidden);
+      atualizarCodigo();
+    });
+
+    // ---- mudanças na interface: só reexecuta se os parâmetros mudaram de fato ----
+    function pedirExecucao() {
+      clearTimeout(espera); espera = 0;
+      if (assinatura() !== aplicada) reexecutar();
+    }
+
+    // ---- arrastar as bolinhas ----
+    function ponto(e) {
+      var r = palco.getBoundingClientRect(), s = palco.offsetWidth / r.width; // desconta o zoom do canvas
+      return { x: (e.clientX - r.left) * s, y: (e.clientY - r.top) * s };
+    }
+    function bolinha(e) {
+      var p = ponto(e), melhor = null, dist = e.pointerType === 'touch' ? 22 : 12;
+      [0, 1].forEach(function (l) {
+        [0, 1].forEach(function (k) {
+          var d = Math.hypot(p.x - X(l, refs[l][k]), p.y - Y(l));
+          if (d < dist) { dist = d; melhor = [l, k]; }
+        });
+      });
+      return melhor;
+    }
+    function arred(v, l) { // passo menor que 1px da linha
+      var amp = dom[l][1] - dom[l][0];
+      var c = Math.min(15, -Math.floor(Math.log10(amp / (largura() - 2 * PAD_VRS))));
+      var f = Math.pow(10, Math.abs(c));
+      return c < 0 ? Math.round(v / f) * f : Number(v.toFixed(c));
+    }
+    palco.addEventListener('pointerdown', function (e) {
+      if (e.button !== 0 || arrasto || e.target.tagName === 'INPUT') return;
+      var b = bolinha(e);
+      if (!b) return;
+      e.preventDefault();
+      if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+      palco.setPointerCapture(e.pointerId);
+      arrasto = { id: e.pointerId, l: b[0], k: b[1] };
+    });
+    palco.addEventListener('pointermove', function (e) {
+      if (!arrasto) { palco.style.cursor = bolinha(e) ? 'ew-resize' : ''; return; }
+      if (e.pointerId !== arrasto.id) return;
+      var l = arrasto.l, d = dom[l], x = ponto(e).x;
+      var v = d[0] + (x - PAD_VRS) / (largura() - 2 * PAD_VRS) * (d[1] - d[0]);
+      v = arred(Math.max(d[0], Math.min(d[1], v)), l);
+      if (v === refs[l][arrasto.k]) return;
+      refs[l][arrasto.k] = v;
+      desenhar();
+    });
+    function soltar(e) {
+      if (!arrasto || e.pointerId !== arrasto.id) return;
+      arrasto = null;
+      ajustar(); // a linha se reajusta às referências novas
+      desenhar();
+      pedirExecucao(); // a variável recebe a nova conversão ao soltar
+    }
+    palco.addEventListener('pointerup', soltar);
+    palco.addEventListener('pointercancel', soltar);
+
+    // ---- digitar nos números ----
+    rotRef.forEach(function (r, i) {
+      var l = i >> 1, k = i & 1;
+      r.addEventListener('focus', function () {
+        if (editando !== i) { editando = i; antesDeEditar = refs[l][k]; r.select(); }
+      });
+      r.addEventListener('input', function () {
+        var v = num(r.value);
+        if (isNaN(v)) return;
+        refs[l][k] = v; // a bolinha pula para o valor digitado
+        ajustar(); desenhar();
+        clearTimeout(espera);
+        espera = setTimeout(pedirExecucao, PAUSA_VSL);
+      });
+      r.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') { pedirExecucao(); r.blur(); }
+        else if (e.key === 'Escape') { refs[l][k] = antesDeEditar; r.blur(); }
+      });
+      r.addEventListener('blur', function () {
+        if (!r.isConnected) return; // o render do notebook tirou o campo da página por um instante
+        editando = -1; ajustar(); desenhar(); pedirExecucao();
+      });
+    });
+
+    elCol.addEventListener('change', function () { col = elCol.value; pedirExecucao(); });
+
+    // ---- execução do notebook ----
+    function receber(d) {
+      var novos = d !== ultimoDado;
+      ultimoDado = d;
+      dado = d;
+      tipo = classificarVrs(d);
+      elCol.hidden = tipo !== 'tabela';
+      if (tipo === 'tabela') {
+        var cols = colunasVrs(d);
+        if (cols.indexOf(col) === -1) col = cols.filter(function (c) { return colunaNumericaVrs(d, c); })[0] || cols[0];
+        var a = JSON.stringify(cols);
+        if (a !== colsAtuais) { // só refaz a lista se as colunas mudaram
+          colsAtuais = a;
+          elCol.textContent = '';
+          cols.forEach(function (c) { elCol.add(new Option(c, c)); });
+        }
+        elCol.value = col;
+      }
+      aplicada = assinatura();
+      if (editando === -1 && !arrasto) ajustar();
+      desenhar();
+
+      var msg = tipo === 'vazio' ? 'No Data' : !dadoValido() ? 'Wrong Data Format' : !escalaValida() ? 'Invalid Scale' : null;
+      if (msg) {
+        elInfo.textContent = msg;
+        // escala inválida durante a edição: mantém o último resultado; com dados novos, esvazia
+        if (msg !== 'Invalid Scale' || novos) ultimo = [];
+        return;
+      }
+      var f = conv();
+      if (tipo === 'numero') {
+        ultimo = f(num(dado));
+        elInfo.textContent = texto(num(dado)) + ' → ' + texto(ultimo);
+      } else if (tipo === 'lista') {
+        ultimo = dado.map(function (v) { return vazioVrs(v) ? v : f(num(v)); });
+        elInfo.textContent = ultimo.length + (ultimo.length === 1 ? ' valor' : ' valores');
+      } else {
+        ultimo = dado.map(function (linha) {
+          var n = Object.assign({}, linha);
+          if (!vazioVrs(linha[col])) n[col] = f(num(linha[col]));
+          return n;
+        });
+        elInfo.textContent = ultimo.length + (ultimo.length === 1 ? ' linha' : ' linhas');
+      }
+    }
+
+    new ResizeObserver(desenhar).observe(palco);
+    el.addEventListener('omni-mounted', desenhar);
+    ajustar();
+
+    return {
+      el: el,
+      receber: receber,
+      nomear: function (n) { nomeArr = n; },
+      resultado: function () { return ultimo; }
+    };
+  }
+
+  function vrescale(dados, de, para, coluna) {
+    var c = chave('vrescale');
+    // se os argumentos escritos na célula mudarem, a interface recomeça com eles
+    var assinatura = JSON.stringify([de == null ? null : de, para == null ? null : para, coluna == null ? null : String(coluna)]);
+    var st = estados[c.chave];
+    if (!st || st.assinatura !== assinatura) {
+      st = estados[c.chave] = criarVrescale(de, para, coluna);
+      st.assinatura = assinatura;
+    }
+    st.nomear(argumento(c.celula, 'vrescale', c.n));
+    st.receber(dados);
+    montar(c.celula, st.el);
+    return st.resultado();
+  }
+
   window.Inputs = Object.assign(window.Inputs || {}, {
-    vbtwfilter: vbtwfilter, vexport: vexport, vselect: vselect, vbfilter: vbfilter, vcfilter: vcfilter
+    vbtwfilter: vbtwfilter, vexport: vexport, vselect: vselect, vbfilter: vbfilter, vcfilter: vcfilter,
+    vrescale: vrescale
   });
 })();
 </script>
