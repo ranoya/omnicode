@@ -334,6 +334,13 @@ window.menu = function () {
       setPan(0, 0);
 }
 
+window.documentacao_codeblocks = function () {
+  if (!exist("Documentação Visual Code Blocks")) {
+    omninotebook("https://omnicode.vercel.app/notebook/documentacao_codeblocks.html", "Documentação Visual Code Blocks");
+  }
+  center("Documentação Visual Code Blocks");
+}
+
 window.noteinstruct = function () {
   if (!exist("Instruções")) {
     omninotebook("https://omnicode.vercel.app/notebook/creativecode.html", "Instruções");
