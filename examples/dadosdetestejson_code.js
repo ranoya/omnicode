@@ -359,4 +359,7 @@ let dadosteste = [
     "cor": "natural",
     "produto": "Banco 60"
   }
-]
+];
+
+// Disponibiliza dados no conector de saída do Canvas
+$_DATAOUT = dadosteste;
