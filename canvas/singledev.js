@@ -4258,8 +4258,10 @@ https://omnicode.vercel.app/clr?theme=gruvbox&bgcolor=${getcssv("--bg")}&gutcolo
 // -- BLOCO VISUAL: RESCALE --------------------------------------------------------------
 //
 // Versão visual da rescale() da DataT para o Canvas Infinito: converte valores de uma escala para
-// outra. Cada linha é uma escala; as duas bolinhas de cada linha são o par de referências, e o
-// polígono liga as referências correspondentes. Recebe dados por datain e envia o resultado por dataout.
+// outra. Cada linha é uma escala; as duas bolinhas de cada linha são o par de referências. Duas
+// linhas em cor de destaque ligam as referências correspondentes, e 10 linhas finas, em intervalos
+// iguais entre elas, mostram como a conversão distribui os valores. Recebe dados por datain e envia o
+// resultado por dataout.
 //
 // Uso:  vrescale(titulo, de, para, col, w, h, x, y)      (todos opcionais; null = padrão)
 //
@@ -4421,8 +4423,8 @@ https://omnicode.vercel.app/clr?theme=gruvbox&bgcolor=${getcssv("--bg")}&gutcolo
 
     // ---- escala das linhas ----
     // as duas linhas usam a mesma régua, do menor ao maior dos quatro valores de referência (e do
-    // valor e do resultado, quando a entrada é um número), para o polígono mostrar a diferença
-    // entre as escalas
+    // valor e do resultado, quando a entrada é um número), para as linhas de ligação mostrarem a
+    // diferença entre as escalas
     function ajustar() {
       var u = valorUnico(), vs = refs[0].concat(refs[1], u || []);
       var lo = Math.min.apply(null, vs), hi = Math.max.apply(null, vs);
@@ -4448,11 +4450,17 @@ https://omnicode.vercel.app/clr?theme=gruvbox&bgcolor=${getcssv("--bg")}&gutcolo
       if (!W || !H) return;
       var y0 = Y(0), y1 = Y(1), u = valorUnico();
       var a = refs[0].map(function (v) { return X(0, v); }), b = refs[1].map(function (v) { return X(1, v); });
-      var p = id + '-pat', s = '';
-      s += '<defs><pattern id="' + p + '" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">' +
-        '<rect width="1" height="4" style="fill:var(--accent)"/></pattern></defs>';
-      s += '<polygon points="' + [a[0], y0, a[1], y0, b[1], y1, b[0], y1].join(' ') + '" fill="url(#' + p + ')" ' +
-        'style="stroke:var(--accent);stroke-width:1;stroke-linejoin:round"/>';
+      var s = '';
+      // 10 linhas finas, em intervalos iguais entre as duas ligações de referência
+      for (var k = 1; k <= 10; k++) {
+        var t = k / 11;
+        s += '<line x1="' + (a[0] + (a[1] - a[0]) * t) + '" y1="' + y0 + '" x2="' + (b[0] + (b[1] - b[0]) * t) + '" y2="' + y1 + '" ' +
+          'style="stroke:var(--text);stroke-width:1"/>';
+      }
+      // ligações das referências: a primeira de cada par entre si, e a segunda entre si
+      [0, 1].forEach(function (k) {
+        s += '<line x1="' + a[k] + '" y1="' + y0 + '" x2="' + b[k] + '" y2="' + y1 + '" style="stroke:var(--accent);stroke-width:1.5"/>';
+      });
       s += '<line x1="' + PAD + '" x2="' + (W - PAD) + '" y1="' + y0 + '" y2="' + y0 + '" style="stroke:var(--text);stroke-width:1"/>';
       s += '<line x1="' + PAD + '" x2="' + (W - PAD) + '" y1="' + y1 + '" y2="' + y1 + '" style="stroke:var(--text);stroke-width:1"/>';
       if (u) {
