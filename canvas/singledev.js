@@ -376,6 +376,16 @@ window.notedatat = function () {
   newidoc(`https://omnicode.vercel.app/notebook/?temptheme=${localStorage.getItem('infcanvas:theme')}&load=https://omnicode.vercel.app/canvas/sobredatat.html`, "Instruções DATAT"); */
 }
 
+window.dadoseditor = function () {
+  window.code("https://omnicode.vercel.app/examples/dadosdetestejson_code.js");
+  centerlastframe();
+}
+
+window.dadosnotebook = function () {
+  window.omninotebook("https://omnicode.vercel.app/examples/dadosdetestejson_omninotebook.html");
+  centerlastframe();
+}
+
 window.exemploviz = function () {
   code("https://omnidocs.vercel.app/livros/assets/codigosp5/processatabular.js", "P5", 787, 815, 335, -1080, "Visualização");
   datatgsdata();
