@@ -40,6 +40,13 @@ window.documentacao_codeblocks = function () {
   center("Documentação Visual Code Blocks");
 }
 
+window.documentacao_codeblocksnocanvas = function () {
+  if (!exist("Usando Visual Code Blocks")) {
+    omninotebook("https://omnicode.vercel.app/canvas/codeblocksnocavas.html", "Usando Visual Code Blocks");
+  }
+  center("Usando Visual Code Blocks");
+}
+
 window.noteinstruct = function () {
   if (!exist("Instruções")) {
     omninotebook("https://omnicode.vercel.app/notebook/creativecode.html", "Instruções");
