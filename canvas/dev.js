@@ -1,311 +1,12 @@
 devmode();
 ungroovy();
-setTransparentBackground();
 inertia();
 
 
-// =================================================================================================
-// OMNINOTEBOOK
-// -------------------------------------------------------------------------------------------------
-// omninotebook(url, titulo, w, h, x, y)
-//   Abre o notebook computacional numa janela "doc". Se `url` for informada, o documento é
-//   carregado como faz o parâmetro ?load= do notebook. Todos os parâmetros são opcionais.
-//   O título padrão é "OmniNotebook" (se já existir, vira "OmniNotebook 2", "OmniNotebook 3"...).
-//
-// Troca de dados: usa o mecanismo do próprio Canvas Infinito (datain / dataout / linkdata).
-//   Toda janela de notebook nasce com as duas portas (entrada à esquerda, saída à direita).
-//   - Entrada: o que chegar por datain vira a global $_DATA (e $_DATAORIGIN guarda a origem);
-//     em seguida as células são reexecutadas. Também dispara window "datain" (e.detail.data/.from).
-//   - Saída: se uma célula atribuir $_DATAOUT (ex.: $_DATAOUT = resultado), o valor é enviado
-//     com dataout(id).send(...) ao fim de cada execução do notebook — e também quando
-//     $_DATAOUT mudar depois, em código assíncrono.
-//   Ligue por linkdata("Origem", "OmniNotebook") / linkdata("OmniNotebook", "Destino") ou
-//   arrastando da bolinha de saída até a de entrada.
-//
-// Inputs (interfaces dentro das células JS/TS):
-//   let filtrada = Inputs.vbtwfilter(arr, coluna, filtro)
-//     Mostra a interface do vbtwfilter no output da célula e devolve as linhas de `arr` em que
-//     mínimo <= linha[coluna] <= máximo. `coluna` e `filtro` ("> 2000", "2000 >", "1000 > 2000")
-//     são opcionais e só definem o estado inicial. Mexer na interface reexecuta o notebook.
-// =================================================================================================
-(function () {
-  "use strict";
-
-  // Código-fonte do omninotebook ORIGINAL (o que funciona fora do canvas), embutido como string
-  // JSON (com "<" escapado para não encerrar este <script>). As duas versões ficam sincronizadas
-  // assim: os recursos novos (como os Inputs) são feitos no original, e aqui só entram as
-  // adaptações ao canvas (tema, url, datain/dataout), aplicadas em buildNotebookSrcdoc().
-  // Para atualizar, substitua esta string inteira pelo arquivo original novo.
-  var OMNINOTEBOOK_SOURCE = "\u003c!doctype html>\n\u003chtml lang=\"pt-BR\">\n\u003chead>\n\u003cmeta charset=\"utf-8\">\n\u003cmeta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n\u003ctitle>Notebook\u003c/title>\n\n\u003cstyle>\n  :root{\n    --text:#242424;\n    --muted:#8a8a8a;\n    --line:#e8e8e8;\n    --hover:#f4f4f4;\n    --code:#f8f8f7;\n    --accent:#4b72d8;\n    --error:#b42318;\n  }\n\n  *{box-sizing:border-box}\n\n  /* Scrollbars globais */\n  *{\n    /* scrollbar-color:var(--accent) transparent; */\n  }\n\n  *::-webkit-scrollbar{\n    width:10px;\n    height:10px;\n    background-color:transparent;\n  }\n\n  *::-webkit-scrollbar-track{\n    background-color:transparent;\n  }\n\n  *::-webkit-scrollbar-button{\n    display:none;\n    width:0;\n    height:0;\n  }\n\n  *::-webkit-scrollbar-thumb{\n    background-color:transparent;\n    background-image:repeating-linear-gradient(45deg, transparent 0, transparent 1px, var(--accent) 0, var(--accent) 25%);\n    background-size:4px 4px;\n    opacity:.5;\n  }\n\n  *::-webkit-scrollbar-thumb:hover,\n  *::-webkit-scrollbar-thumb:active{\n    opacity:1;\n  }\n\n  body{\n    margin:0;\n    background:white;\n    color:var(--text);\n    font-family:ui-sans-serif,-apple-system,BlinkMacSystemFont,\"Segoe UI\",Roboto,Helvetica,Arial,sans-serif;\n    font-size:15px;\n  }\n\n  #document{\n    width:min(900px,calc(100vw - 48px));\n    margin:70px auto 160px;\n  }\n\n  .cell{\n    position:relative;\n    display:grid;\n    grid-template-columns:36px minmax(0,1fr);\n    min-height:38px;\n  }\n\n  .gutter{\n    position:relative;\n    user-select:none;\n    cursor:grab;\n  }\n\n  .gutter:active{cursor:grabbing}\n\n  .gutter::before{\n    content:\"\";\n    position:absolute;\n    left:12px;\n    top:12px;\n    width:3px;\n    height:3px;\n    border-radius:50%;\n    background:transparent;\n    box-shadow:\n      0 6px 0 transparent,0 12px 0 transparent,\n      5px 0 0 transparent,5px 6px 0 transparent,5px 12px 0 transparent;\n  }\n\n  .gutter:hover::before{\n    background:#b8b8b8;\n    box-shadow:\n      0 6px 0 #b8b8b8,0 12px 0 #b8b8b8,\n      5px 0 0 #b8b8b8,5px 6px 0 #b8b8b8,5px 12px 0 #b8b8b8;\n  }\n\n  .cell-content{\n    min-width:0;\n    padding:0 0 14px;\n  }\n\n  .code-row{\n    display:grid;\n    grid-template-columns:36px 34px minmax(0,1fr);\n    column-gap:0;\n    align-items:start;\n    margin-left:-36px;\n  }\n\n  .code-controls{\n    display:flex;\n    flex-direction:column;\n    align-items:center;\n    gap:3px;\n    padding-top:7px;\n    color:#a0a0a0;\n  }\n\n  .cell-type{\n    font-size:9px;\n    line-height:1;\n    color:#999;\n    writing-mode:vertical-rl;\n    transform:rotate(180deg);\n    letter-spacing:.02em;\n    user-select:none;\n  }\n\n  .code-toggle{\n    width:22px;\n    height:22px;\n    padding:0;\n    border:0;\n    border-radius:4px;\n    background:transparent;\n    color:#999;\n    cursor:pointer;\n    font-size:12px;\n    line-height:22px;\n  }\n\n  .code-toggle:hover{\n    background:#f1f1f1;\n    color:#555;\n  }\n\n  .code-hidden .code-editor{\n    display:none;\n  }\n\n  .code-hidden .code-controls{\n    padding-top:0;\n    height:22px;\n  }\n\n  .code-hidden .cell-type{\n    display:none;\n  }\n\n  .code-hidden .code-row{\n    min-height:22px;\n    height:22px;\n  }\n\n  textarea{\n    display:block;\n    width:100%;\n    min-height:38px;\n    padding:7px 0;\n    margin:0;\n    border:0;\n    outline:none;\n    resize:none;\n    overflow:hidden;\n    background:transparent;\n    color:var(--text);\n    font:inherit;\n    line-height:1.55;\n  }\n\n  .code-editor{\n    position:relative;\n    margin-left:7px;\n    border-radius:5px;\n    overflow:hidden;\n    background:#aaaaaa26;\n  }\n\n  .code-editor pre,\n  .code-editor textarea{\n    margin:0;\n    padding:9px 13px;\n    width:100%;\n    min-height:38px;\n    border:0;\n    font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,\"Liberation Mono\",monospace;\n    font-size:13px;\n    line-height:1.55;\n    tab-size:2;\n    white-space:pre-wrap;\n    overflow:auto;\n    word-break:normal;\n  }\n\n  .code-editor pre{\n    position:relative;\n    z-index:1;\n    pointer-events:none;\n    min-height:100%;\n    \n  }\n\n  .code-editor pre code{\n    font:inherit;\n    white-space:inherit;\n    word-break:inherit;\n  }\n\n  .code-editor textarea{\n    position:absolute;\n    z-index:2;\n    inset:0;\n    height:100%;\n    resize:none;\n    outline:none;\n    background:transparent;\n    color:transparent;\n    -webkit-text-fill-color:transparent;\n    caret-color:var(--text);\n    overflow:hidden;\n  }\n\n  .code-editor textarea::selection{\n    background:rgba(75,114,216,.25);\n    -webkit-text-fill-color:transparent;\n  }\n\n  .code-editor:focus-within{\n    box-shadow:inset 0 0 0 1px #e2e2e2;\n  }\n\n  .output{\n    margin:0 0 6px;\n    padding:0 13px 10px;\n    border-left:2px solid transparent;\n    color:#303030;\n    transition:border-color .12s ease;\n  }\n\n  .cell-content:hover .output{\n    border-left-color:transparent;\n  }\n\n  .cell-content:has(.output:hover) .output,\n  .cell-content:has(.code-editor:hover) .output{\n    border-left-color:#ececec;\n  }\n\n  .output:empty{display:none}\n\n  .output-item{\n    padding:4px 0;\n    overflow:auto;\n  }\n\n  .output-item + .output-item{\n    border-top:1px solid var(--line);\n  }\n\n  .output pre{\n    margin:0;\n    white-space:pre-wrap;\n    word-break:break-word;\n    font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;\n  }\n\n  .output .text{white-space:pre-wrap}\n\n  .output table{\n    border-collapse:collapse;\n    font-size:13px;\n  }\n\n  .output th,.output td{\n    border:1px solid #ddd;\n    padding:4px 8px;\n    text-align:left;\n  }\n\n  .error{\n    color:var(--error);\n    white-space:pre-wrap;\n    font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;\n  }\n\n  .empty-cell{min-height:44px}\n\n  .empty-cell textarea{\n    color:transparent;\n    caret-color:var(--text);\n  }\n\n  .empty-cell textarea:focus{\n    background:#fafafa;\n    border-radius:5px;\n  }\n\n  .dragging{opacity:.35}\n\n  .drag-over{\n    position:relative;\n  }\n\n  .drag-over::before{\n    content:\"\";\n    position:absolute;\n    left:36px;\n    right:0;\n    top:-4px;\n    height:2px;\n    background:var(--accent);\n    border-radius:2px;\n    z-index:5;\n  }\n\n  .cell-tools{\n    position:absolute;\n    right:4px;\n    top:4px;\n    display:none;\n    gap:3px;\n    z-index:3;\n  }\n\n  .cell:hover .cell-tools,\n  .cell:focus-within .cell-tools{\n    display:flex;\n  }\n\n  .tool{\n    border:0;\n    background:white;\n    color:#888;\n    border-radius:4px;\n    width:25px;\n    height:25px;\n    cursor:pointer;\n    font-size:13px;\n  }\n\n  .tool:hover{\n    background:var(--hover);\n    color:#333;\n  }\n\n  /* Menu contextual do gutter */\n  #context-menu{\n    position:fixed;\n    z-index:1000;\n    display:none;\n    min-width:190px;\n    padding:5px;\n    background:white;\n    border:1px solid #ddd;\n    border-radius:8px;\n    box-shadow:0 8px 28px rgba(0,0,0,.14);\n  }\n\n  #context-menu.open{display:block}\n\n  .menu-title{\n    padding:6px 9px 5px;\n    color:#999;\n    font-size:10px;\n    text-transform:uppercase;\n    letter-spacing:.08em;\n  }\n\n  .menu-item{\n    display:flex;\n    align-items:center;\n    gap:9px;\n    width:100%;\n    padding:7px 9px;\n    border:0;\n    border-radius:5px;\n    background:transparent;\n    cursor:pointer;\n    color:#333;\n    text-align:left;\n    font:13px inherit;\n  }\n\n  .menu-item:hover{background:#f3f4f6}\n\n  .menu-item.active{\n    background:#edf2ff;\n    color:#315cc2;\n  }\n\n  .menu-icon{\n    width:20px;\n    color:#777;\n    font:11px ui-monospace,monospace;\n  }\n\n  @media(max-width:600px){\n    #document{\n      width:calc(100vw - 24px);\n      margin-top:35px;\n    }\n\n    .cell{grid-template-columns:28px minmax(0,1fr)}\n    .gutter::before{left:7px}\n    .drag-over::before{left:28px}\n    .cell-type{left:28px}\n  }\n\u003c/style>\n\n\u003clink id=\"highlight-theme\" rel=\"stylesheet\"\n      href=\"https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.12.0/styles/github.min.css\">\n\n\u003cscript src=\"https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.12.0/highlight.min.js\">\u003c/script>\n\n\u003c!-- Markdown -> HTML -->\n\u003cscript src=\"https://cdn.jsdelivr.net/npm/marked/marked.min.js\">\u003c/script>\n\n\u003c!-- TypeScript -> JavaScript -->\n\u003cscript src=\"https://cdn.jsdelivr.net/npm/typescript@5.9.2/lib/typescript.min.js\">\u003c/script>\n\n\u003c!-- p5.js -->\n\u003cscript src=\"https://cdn.jsdelivr.net/npm/p5@1.11.10/lib/p5.min.js\">\u003c/script>\n\n\n\u003c!-- Inputs: interfaces que as células JS/TS podem usar.\n     let filtrada = Inputs.vbtwfilter(arr, coluna, filtro)\n     A interface aparece no output da célula e a função devolve as linhas de arr em que\n     mínimo \u003c= linha[coluna] \u003c= máximo. coluna e filtro (\"> 2000\", \"2000 >\", \"1000 > 2000\")\n     são opcionais e só definem o estado inicial. Mexer na interface reexecuta o notebook\n     (arrastando, ao soltar o mouse).\n     let texto = Inputs.vexport(dados, formato, nome)\n     Mostra a interface do vexport (formato e nome do arquivo, com o botão Export) e devolve o\n     texto gerado em CSV ou JSON. formato (\"csv\" ou \"json\") e nome são opcionais.\n     let linhas = Inputs.vselect(dados, tipo, filtro)\n     Mostra a interface do vselect e devolve as linhas selecionadas pelo filtro digitado.\n     tipo (\"exclude\", \"add\" ou \"regex\") e filtro são opcionais. -->\n\u003cscript>\n(function () {\n  'use strict';\n\n  var seqWidget = 0;\n  var estados = Object.create(null); // \"tipo:idDaCélula:nºDaChamada\" → estado da interface\n  var contagem = Object.create(null), ultimaExec = -1;\n\n  // identifica a chamada: a mesma célula pode ter várias interfaces, contadas na ordem de execução\n  function chave(tipo) {\n    var cel = window.__omniActiveCell || null;\n    var exec = window.__omniRunSeq || 0;\n    if (exec !== ultimaExec) { contagem = Object.create(null); ultimaExec = exec; }\n    var cid = cel ? cel.id : 'fora';\n    var n = contagem[cid] = (contagem[cid] || 0) + 1;\n    return { chave: tipo + ':' + cid + ':' + n, celula: cel, n: n };\n  }\n  // põe o elemento vivo no output da célula (o render do notebook o encaixa no lugar certo)\n  function montar(cel, el) { if (cel && Array.isArray(cel.output)) cel.output.push({ __live: el }); }\n  function reexecutar() { if (typeof window.__omniRerun === 'function') window.__omniRerun(); }\n\n  // texto do 1º argumento da n-ésima chamada na célula, para mostrar o código equivalente\n  function argumento(cel, nome, n) {\n    if (!cel || typeof cel.code !== 'string') return 'arr';\n    var re = new RegExp('Inputs\\\\.' + nome + '\\\\s*\\\\(\\\\s*([^,)]+)', 'g'), m, i = 0;\n    while ((m = re.exec(cel.code))) { if (++i === n) return /^['\"`]/.test(m[1].trim()) ? 'arr' : m[1].trim(); }\n    return 'arr';\n  }\n\n  var CSS =\n    '.vbf{display:flex;flex-direction:column;gap:8px;padding:6px 0;color:var(--theme-text,#242424);' +\n      'font:12px/14px ui-sans-serif,-apple-system,BlinkMacSystemFont,\"Segoe UI\",Roboto,sans-serif;' +\n      'user-select:none;-webkit-user-select:none;max-width:640px}' +\n    '.vbf [hidden]{display:none!important}' +\n    '.vbf-topo{display:flex;gap:6px}' +\n    '.vbf-col{flex:1;min-width:0;height:26px;padding:0 6px;font:inherit;color:var(--theme-text,#242424);' +\n      'background:var(--theme-bg,#fff);border:1px solid var(--theme-text,#242424);border-radius:0}' +\n    '.vbf-cod{flex:none;width:26px;height:26px;padding:0;display:flex;align-items:center;justify-content:center;' +\n      'background:transparent;color:var(--theme-muted,#888);border:1px solid var(--theme-line,#ddd);cursor:pointer}' +\n    '.vbf-cod:hover,.vbf-cod.on{color:var(--theme-text,#242424);border-color:var(--theme-text,#242424)}' +\n    '.vbf-msg{height:76px;display:flex;align-items:center;justify-content:center;text-align:center;font-size:14px;' +\n      'color:var(--theme-muted,#888);border:1px dashed var(--theme-line,#ddd)}' +\n    '.vbf-graf{display:flex;flex-direction:column;gap:4px}' +\n    '.vbf-faixa{position:relative;height:42px;touch-action:none}' +\n    '.vbf-faixa>svg{position:absolute;inset:0;width:100%;height:100%;border:1px solid var(--theme-text,#242424);' +\n      'box-sizing:border-box;display:block}' +\n    '.vbf-sel{position:absolute;top:0;height:100%;box-sizing:border-box;background:var(--theme-muted,#888);' +\n      'border:1px solid var(--theme-text,#242424);pointer-events:none}' +\n    '.vbf-nums{position:relative;height:30px;font-variant-numeric:tabular-nums}' +\n    '.vbf-nums span{position:absolute;white-space:nowrap}' +\n    '.vbf-lo,.vbf-hi{top:0;left:0;font-weight:600}' +\n    '.vbf-min,.vbf-max{top:16px;color:var(--theme-muted,#888)}.vbf-min{left:0}.vbf-max{right:0}' +\n    '.vbf-codigo{margin:0;padding:6px 8px;border-left:2px solid var(--theme-line,#ddd);color:var(--theme-text,#242424);' +\n      'font:12px/18px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;user-select:text;-webkit-user-select:text}';\n\n  function injetarCSS() {\n    if (document.getElementById('vbf-css')) return;\n    var s = document.createElement('style');\n    s.id = 'vbf-css'; s.textContent = CSS;\n    document.head.appendChild(s);\n  }\n\n  function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }\n\n  // número de verdade ou texto que é inteiramente um número (\"12.5\"); senão NaN\n  function num(v) {\n    if (typeof v === 'number') return isFinite(v) ? v : NaN;\n    if (typeof v === 'string' && /^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)(e[+-]?\\d+)?\\s*$/i.test(v)) return parseFloat(v);\n    return NaN;\n  }\n\n  // colunas da tabela, ou null se as linhas não tiverem todas os mesmos elementos\n  function colunas(d) {\n    if (!Array.isArray(d) || !d.length) return null;\n    var cols = null;\n    for (var i = 0; i \u003c d.length; i++) {\n      var r = d[i];\n      if (!r || typeof r !== 'object' || Array.isArray(r)) return null;\n      var k = Object.keys(r);\n      if (!cols) { if (!k.length) return null; cols = k; continue; }\n      if (k.length !== cols.length) return null;\n      for (var j = 0; j \u003c cols.length; j++) if (!Object.prototype.hasOwnProperty.call(r, cols[j])) return null;\n    }\n    return cols;\n  }\n\n  function texto(v) { return String(Number(v.toPrecision(12))); }\n  // número por extenso, sem expoente: a btwfilter original não entende \"3e-7\"\n  function literal(v) { return v.toLocaleString('en-US', { useGrouping: false, maximumFractionDigits: 20 }); }\n\n  // lê o filtro com as mesmas expressões regulares da btwfilter original; null = sem limite desse lado\n  function lerFiltro(fi) {\n    var f = { lo: null, hi: null };\n    if (fi === undefined || fi === null || fi === '') return f;\n    fi = String(fi);\n    var n = (fi.match(/\\-{0,1}\\d{1,20}\\.{0,1}\\d{0,20}/gi) || []).map(parseFloat);\n    if (/\\-{0,1}\\d{1,20}\\.{0,1}\\d{0,20}.{0,2}\\>.{0,2}\\-{0,1}\\d{1,20}\\.{0,1}\\d{0,20}/i.test(fi)) {\n      f.lo = Math.min(n[0], n[1]); f.hi = Math.max(n[0], n[1]);\n    }\n    else if (/\\-{0,1}\\d{1,20}\\.{0,1}\\d{0,20}.{0,2}\\>/i.test(fi)) f.lo = n[0];\n    else if (/\\>.{0,2}\\-{0,1}\\d{1,20}\\.{0,1}\\d{0,20}/i.test(fi)) f.hi = n[0];\n    else console.warn('Inputs.vbtwfilter: não entendi o filtro \"' + fi + '\". Use \"> 2000\", \"2000 >\" ou \"1000 > 2000\".');\n    return f;\n  }\n\n  // ---- uma interface vbtwfilter (vive entre execuções do notebook) ----\n  function criarVbtwfilter(colInicial, fi) {\n    injetarCSS();\n    var pat = 'vbf-pat-' + (++seqWidget);\n    var el = document.createElement('div');\n    el.className = 'vbf';\n    el.innerHTML =\n      '\u003cdiv class=\"vbf-topo\" hidden>' +\n        '\u003cselect class=\"vbf-col\" aria-label=\"Coluna\">\u003c/select>' +\n        '\u003cbutton type=\"button\" class=\"vbf-cod\" title=\"Mostrar a chamada equivalente da btwfilter\">' +\n          '\u003csvg width=\"13\" height=\"13\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" ' +\n          'stroke-linecap=\"round\" stroke-linejoin=\"round\">\u003cpath d=\"M5.5 4 1.5 8l4 4M10.5 4l4 4-4 4\"/>\u003c/svg>\u003c/button>' +\n      '\u003c/div>' +\n      '\u003cdiv class=\"vbf-msg\">No Data\u003c/div>' +\n      '\u003cdiv class=\"vbf-graf\" hidden>' +\n        '\u003cdiv class=\"vbf-faixa\">' +\n          '\u003csvg aria-hidden=\"true\">\u003cdefs>\u003cpattern id=\"' + pat + '\" width=\"4\" height=\"4\" patternUnits=\"userSpaceOnUse\" patternTransform=\"rotate(45)\">' +\n            '\u003crect width=\"1\" height=\"4\" style=\"fill:var(--theme-text,#242424)\"/>\u003c/pattern>\u003c/defs>' +\n            '\u003crect width=\"100%\" height=\"100%\" fill=\"url(#' + pat + ')\"/>\u003c/svg>' +\n          '\u003cdiv class=\"vbf-sel\">\u003c/div>' +\n        '\u003c/div>' +\n        '\u003cdiv class=\"vbf-nums\">\u003cspan class=\"vbf-lo\">\u003c/span>\u003cspan class=\"vbf-hi\">\u003c/span>\u003cspan class=\"vbf-min\">\u003c/span>\u003cspan class=\"vbf-max\">\u003c/span>\u003c/div>' +\n      '\u003c/div>' +\n      '\u003cpre class=\"vbf-codigo\" hidden>\u003c/pre>';\n    var q = function (c) { return el.querySelector('.vbf-' + c); };\n    var elTopo = q('topo'), elCol = q('col'), elBtCod = q('cod'), elMsg = q('msg'), elGraf = q('graf'),\n        elFaixa = q('faixa'), elSel = q('sel'), elCodigo = q('codigo');\n\n    var dados = [], colsAtuais = '';\n    var col = colInicial === undefined || colInicial === null ? null : String(colInicial);\n    var inicial = lerFiltro(fi), primeira = true;\n    var nums = null, min = 0, max = 0, casas = 0;\n    var lo = inicial.lo, hi = inicial.hi;  // null = acompanha o extremo dos dados\n    var arrasto = null, mexeu = false;\n    var nomeArr = 'arr';\n\n    function vlo() { return lo === null ? min : lo; }\n    function vhi() { return hi === null ? max : hi; }\n\n    function mensagem(t) {\n      elMsg.textContent = t || '';\n      elMsg.hidden = !t;\n      elGraf.hidden = !!t;\n    }\n    function posicoes() {\n      var W = elFaixa.offsetWidth, amp = max - min;\n      if (!amp) return { W: W, a: 0, b: W };\n      return { W: W, a: clamp((vlo() - min) / amp, 0, 1) * W, b: clamp((vhi() - min) / amp, 0, 1) * W };\n    }\n    function desenhar() {\n      atualizarCodigo();\n      if (!nums) return;\n      var p = posicoes();\n      if (!p.W) return; // ainda fora da página: redesenha quando for montada\n      var larg = Math.max(2, p.b - p.a);\n      elSel.style.left = clamp(p.a, 0, p.W - larg) + 'px';\n      elSel.style.width = larg + 'px';\n      q('min').textContent = texto(min);\n      q('max').textContent = texto(max);\n      var eLo = q('lo'), eHi = q('hi');\n      eLo.textContent = texto(vlo());\n      eHi.textContent = texto(vhi());\n      var wa = eLo.offsetWidth, wb = eHi.offsetWidth, folga = 8;\n      var xa = clamp(p.a - wa / 2, 0, p.W - wa), xb = clamp(p.b - wb / 2, 0, p.W - wb);\n      if (xa + wa + folga > xb) {\n        xa = clamp((xa + wa + xb - folga) / 2 - wa, 0, Math.max(0, p.W - wa - wb - folga));\n        xb = xa + wa + folga;\n      }\n      eLo.style.transform = 'translateX(' + xa + 'px)';\n      eHi.style.transform = 'translateX(' + xb + 'px)';\n    }\n\n    // ---- código equivalente, na sintaxe da btwfilter original ----\n    function codigo() {\n      if (!nums) return '// ' + elMsg.textContent;\n      var f = lo === null && hi !== null ? '> ' + literal(hi)\n        : lo !== null && hi === null ? literal(lo) + ' >'\n        : literal(vlo()) + ' > ' + literal(vhi());\n      return 'btwfilter(' + nomeArr + ', ' + JSON.stringify(col) + ', ' + JSON.stringify(f) + ')';\n    }\n    function atualizarCodigo() { if (!elCodigo.hidden) elCodigo.textContent = codigo(); }\n    elBtCod.addEventListener('click', function () {\n      elCodigo.hidden = !elCodigo.hidden;\n      elBtCod.classList.toggle('on', !elCodigo.hidden);\n      atualizarCodigo();\n    });\n\n    // ---- dados e coluna ----\n    function usarColuna() {\n      var lista = dados.map(function (r) { return num(r[col]); });\n      min = Infinity; max = -Infinity; casas = 0;\n      lista.forEach(function (v) {\n        if (isNaN(v)) return;\n        if (v \u003c min) min = v;\n        if (v > max) max = v;\n        while (casas \u003c 10 && Number(v.toFixed(casas)) !== v) casas++;\n      });\n      nums = min \u003c= max ? lista : null;\n      mensagem(nums ? '' : 'Wrong Data Format');\n      desenhar();\n    }\n    function semTabela(msg) {\n      dados = []; nums = null; colsAtuais = '';\n      elTopo.hidden = true;\n      mensagem(msg);\n      atualizarCodigo();\n    }\n    function receber(d) {\n      if (arrasto) return; // não troca os dados no meio de um arrasto\n      if (d === undefined || d === null || (Array.isArray(d) && !d.length)) return semTabela('No Data');\n      var cols = colunas(d);\n      if (!cols) return semTabela('Wrong Data Format');\n      dados = d;\n      // a coluna e a faixa escolhidas continuam valendo se a nova tabela ainda tiver essa coluna\n      if (cols.indexOf(col) === -1) {\n        col = cols[0];\n        if (!primeira) lo = hi = null; // na primeira tabela, o filtro inicial continua valendo\n      }\n      primeira = false;\n      var assinatura = JSON.stringify(cols);\n      if (assinatura !== colsAtuais) { // só refaz a lista se as colunas mudaram\n        colsAtuais = assinatura;\n        elCol.textContent = '';\n        cols.forEach(function (c) { elCol.add(new Option(c, c)); });\n      }\n      elCol.value = col;\n      elTopo.hidden = false;\n      usarColuna();\n    }\n    elCol.addEventListener('change', function () { col = elCol.value; lo = hi = null; usarColuna(); reexecutar(); });\n\n    // ---- arrastar e redimensionar a seleção ----\n    function pxFaixa(e) { // x do ponteiro em px da faixa, descontando o zoom do canvas\n      var r = elFaixa.getBoundingClientRect();\n      return (e.clientX - r.left) * (elFaixa.offsetWidth / r.width);\n    }\n    function parte(e) {\n      if (!nums || min === max) return null;\n      var x = pxFaixa(e), p = posicoes();\n      var fora = e.pointerType === 'touch' ? 18 : 8, dentro = Math.min(fora, (p.b - p.a) / 4);\n      if (x \u003c p.a - fora || x > p.b + fora) return null;\n      if (x \u003c= p.a + dentro) return 'lo';\n      if (x >= p.b - dentro) return 'hi';\n      return 'meio';\n    }\n    function arred(v) {\n      var c = Math.min(casas, -Math.floor(Math.log10((max - min) / elFaixa.offsetWidth)));\n      var f = Math.pow(10, Math.abs(c));\n      v = c \u003c 0 ? Math.round(v / f) * f : Number(v.toFixed(c));\n      return clamp(v, min, max);\n    }\n    function definir(a, b) {\n      a = arred(a); b = arred(b);\n      if (a > b) { var t = a; a = b; b = t; }\n      a = a \u003c= min ? null : a;\n      b = b >= max ? null : b;\n      if (a === lo && b === hi) return false;\n      lo = a; hi = b;\n      desenhar();\n      return true;\n    }\n    elFaixa.addEventListener('pointerdown', function (e) {\n      if (e.button !== 0 || arrasto) return;\n      var m = parte(e);\n      if (!m) return;\n      e.preventDefault();\n      elFaixa.setPointerCapture(e.pointerId);\n      mexeu = false;\n      arrasto = { id: e.pointerId, m: m, x: pxFaixa(e), a: clamp(vlo(), min, max), b: clamp(vhi(), min, max) };\n    });\n    elFaixa.addEventListener('pointermove', function (e) {\n      if (!arrasto) {\n        var m = parte(e);\n        elFaixa.style.cursor = !m ? '' : m === 'meio' ? 'grab' : 'ew-resize';\n        return;\n      }\n      if (e.pointerId !== arrasto.id) return;\n      var d = (pxFaixa(e) - arrasto.x) / elFaixa.offsetWidth * (max - min);\n      var mudou;\n      if (arrasto.m === 'lo') mudou = definir(clamp(arrasto.a + d, min, max), arrasto.b);\n      else if (arrasto.m === 'hi') mudou = definir(arrasto.a, clamp(arrasto.b + d, min, max));\n      else {\n        elFaixa.style.cursor = 'grabbing';\n        d = clamp(d, min - arrasto.a, max - arrasto.b);\n        mudou = definir(arrasto.a + d, arrasto.b + d);\n      }\n      if (mudou) mexeu = true;\n    });\n    function soltar(e) {\n      if (!arrasto || e.pointerId !== arrasto.id) return;\n      arrasto = null;\n      elFaixa.style.cursor = '';\n      if (mexeu) { mexeu = false; reexecutar(); } // a variável ganha a nova seleção ao soltar\n    }\n    elFaixa.addEventListener('pointerup', soltar);\n    elFaixa.addEventListener('pointercancel', soltar);\n    elFaixa.addEventListener('dblclick', function () { if (nums && definir(min, max)) reexecutar(); });\n\n    new ResizeObserver(desenhar).observe(elFaixa);\n    el.addEventListener('omni-mounted', desenhar);\n\n    return {\n      el: el,\n      receber: receber,\n      nomear: function (n) { nomeArr = n; },\n      resultado: function () {\n        if (!nums) return [];\n        var a = vlo(), b = vhi();\n        return dados.filter(function (r, i) { return nums[i] >= a && nums[i] \u003c= b; });\n      }\n    };\n  }\n\n  function vbtwfilter(arr, coluna, filtro) {\n    var c = chave('vbtwfilter');\n    // se os argumentos escritos na célula mudarem, a interface recomeça com eles\n    var assinatura = JSON.stringify([coluna == null ? null : String(coluna), filtro == null ? null : String(filtro)]);\n    var st = estados[c.chave];\n    if (!st || st.assinatura !== assinatura) {\n      st = estados[c.chave] = criarVbtwfilter(coluna, filtro);\n      st.assinatura = assinatura;\n    }\n    st.nomear(argumento(c.celula, 'vbtwfilter', c.n));\n    st.receber(arr);\n    montar(c.celula, st.el);\n    return st.resultado();\n  }\n\n  // =============================================================================================\n  // Inputs.vexport(dados, formato, nome)\n  //   Versão de célula do bloco vexport do Canvas Infinito. Mostra a interface (formato e nome do\n  //   arquivo, com o botão Export para baixar) e devolve o texto gerado: CSV (exportcsv da DataT)\n  //   ou JSON (exportjson da DataT). Trocar o formato reexecuta o notebook, e a variável passa a\n  //   valer o texto no novo formato.\n  //     dados    array de objetos ou array de arrays (a primeira linha é o cabeçalho)\n  //     formato  \"csv\" (padrão) ou \"json\"\n  //     nome     nome inicial do arquivo; sem ele, o arquivo sai como \"data\"\n  //   Sem dados válidos, devolve \"\" e a interface mostra \"No Data\" ou \"Wrong Data Format\".\n  // =============================================================================================\n\n  var CSS_VEX =\n    '.vex{display:grid;grid-template-columns:minmax(0,1fr) 76px 28px;gap:8px;padding:6px 0;max-width:640px;' +\n      'color:var(--theme-text,#242424);font:12px/14px ui-sans-serif,-apple-system,BlinkMacSystemFont,\"Segoe UI\",Roboto,sans-serif}' +\n    '.vex [hidden]{display:none!important}' +\n    '.vex select,.vex input,.vex button{width:100%;height:28px;margin:0;padding:0 6px;font:inherit;color:var(--theme-text,#242424);' +\n      'background:var(--theme-bg,#fff);border:1px solid var(--theme-text,#242424);border-radius:0;box-sizing:border-box}' +\n    '.vex-formato{grid-column:1/-1}' +\n    '.vex hr{grid-column:1/-1;width:100%;height:0;margin:1px 0;border:0;border-top:1px solid var(--theme-line,#ddd)}' +\n    '.vex input::placeholder{color:var(--theme-muted,#888);opacity:1}' +\n    '.vex button{cursor:pointer}' +\n    '.vex .vex-baixar:hover:not(:disabled){background:var(--theme-text,#242424);color:var(--theme-bg,#fff)}' +\n    '.vex button:disabled{opacity:.4;cursor:default}' +\n    '.vex .vex-cod{padding:0;display:flex;align-items:center;justify-content:center;background:transparent;' +\n      'color:var(--theme-muted,#888);border-color:var(--theme-line,#ddd)}' +\n    '.vex .vex-cod:hover,.vex .vex-cod.on{color:var(--theme-text,#242424);border-color:var(--theme-text,#242424)}' +\n    '.vex-info{grid-column:1/-1;line-height:16px;color:var(--theme-muted,#888);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +\n    '.vex-codigo{grid-column:1/-1;margin:0;padding:6px 8px;border-left:2px solid var(--theme-line,#ddd);color:var(--theme-text,#242424);' +\n      'font:12px/18px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;user-select:text;-webkit-user-select:text}';\n\n  function injetarCSSVex() {\n    if (document.getElementById('vex-css')) return;\n    var s = document.createElement('style');\n    s.id = 'vex-css'; s.textContent = CSS_VEX;\n    document.head.appendChild(s);\n  }\n\n  // ---- cópias de exportjson() e exportcsv() da DataT, para funcionar também sem ela ----\n  var exportjson = function (dados, indentacao = 2) {\n    if (dados.length === 0) return '[]';\n    // Array de arrays: a primeira linha vira as chaves dos objetos\n    if (Array.isArray(dados[0])) {\n      const [cabecalho, ...linhas] = dados;\n      const objetos = linhas.map(linha =>\n        Object.fromEntries(cabecalho.map((chave, i) => [chave, linha[i] ?? null]))\n      );\n      return JSON.stringify(objetos, null, indentacao);\n    }\n    // Array de objetos (ou de valores simples): conversão direta\n    return JSON.stringify(dados, null, indentacao);\n  };\n\n  var exportcsv = function (dados, separador = ',') {\n    // Escapa um valor conforme a convenção CSV (RFC 4180)\n    const escapar = (valor) => {\n      if (valor === null || valor === undefined) return '';\n      const texto = String(valor);\n      if (texto.includes(separador) || texto.includes('\"') || /[\\r\\n]/.test(texto)) {\n        return `\"${texto.replace(/\"/g, '\"\"')}\"`;\n      }\n      return texto;\n    };\n    if (dados.length === 0) return '';\n    // Caso 1: array de objetos → usa as chaves como cabeçalho\n    if (typeof dados[0] === 'object' && !Array.isArray(dados[0])) {\n      const cabecalho = Object.keys(dados[0]);\n      const linhas = dados.map(obj => cabecalho.map(chave => escapar(obj[chave])).join(separador));\n      return [cabecalho.map(escapar).join(separador), ...linhas].join('\\n');\n    }\n    // Caso 2: array de arrays → cada subarray vira uma linha\n    return dados.map(linha => linha.map(escapar).join(separador)).join('\\n');\n  };\n\n  var FORMATOS_VEX = {\n    csv: { gerar: exportcsv, tipo: 'text/csv;charset=utf-8', funcao: 'exportcsv' },\n    json: { gerar: exportjson, tipo: 'application/json', funcao: 'exportjson' }\n  };\n\n  // as linhas são todas objetos ou todas arrays?\n  function tabularVex(d) {\n    if (!Array.isArray(d) || !d.length) return false;\n    var arrays = Array.isArray(d[0]);\n    return d.every(function (r) { return r !== null && typeof r === 'object' && Array.isArray(r) === arrays; });\n  }\n\n  // ---- uma interface vexport (vive entre execuções do notebook) ----\n  function criarVexport(formatoInicial, nomeInicial) {\n    injetarCSSVex();\n    var el = document.createElement('div');\n    el.className = 'vex';\n    el.innerHTML =\n      '\u003cselect class=\"vex-formato\" aria-label=\"Formato\">\u003coption value=\"csv\">CSV\u003c/option>\u003coption value=\"json\">JSON\u003c/option>\u003c/select>' +\n      '\u003chr>' +\n      '\u003cinput type=\"text\" class=\"vex-nome\" aria-label=\"Nome do arquivo\" placeholder=\"filename\" spellcheck=\"false\" autocomplete=\"off\">' +\n      '\u003cbutton type=\"button\" class=\"vex-baixar\" title=\"Baixar o arquivo\">Export\u003c/button>' +\n      '\u003cbutton type=\"button\" class=\"vex-cod\" title=\"Mostrar a chamada equivalente na DataT\">' +\n        '\u003csvg width=\"13\" height=\"13\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" ' +\n        'stroke-linecap=\"round\" stroke-linejoin=\"round\">\u003cpath d=\"M5.5 4 1.5 8l4 4M10.5 4l4 4-4 4\"/>\u003c/svg>\u003c/button>' +\n      '\u003cdiv class=\"vex-info\" role=\"status\">\u003c/div>' +\n      '\u003cpre class=\"vex-codigo\" hidden>\u003c/pre>';\n    var q = function (c) { return el.querySelector('.vex-' + c); };\n    var elFormato = q('formato'), elNome = q('nome'), elInfo = q('info'), elBaixar = q('baixar'),\n        elBtCod = q('cod'), elCodigo = q('codigo');\n\n    var pedido = String(formatoInicial === undefined || formatoInicial === null ? 'csv' : formatoInicial).trim().toLowerCase();\n    if (!FORMATOS_VEX[pedido]) console.warn('Inputs.vexport: formato \"' + formatoInicial + '\" desconhecido. Use \"csv\" ou \"json\".');\n    elFormato.value = FORMATOS_VEX[pedido] ? pedido : 'csv';\n    elNome.value = nomeInicial === undefined || nomeInicial === null ? '' : String(nomeInicial);\n\n    var dados = null;     // última tabela válida; null = nada a exportar\n    var nomeArr = 'arr';\n\n    function formato() { return FORMATOS_VEX[elFormato.value]; }\n    function situacao(msg) {\n      elInfo.textContent = msg;\n      elBaixar.disabled = !dados;\n    }\n    function gerar() { // null se os dados não puderem ser convertidos (ex.: referências circulares)\n      if (!dados) return null;\n      try { return formato().gerar(dados); }\n      catch (e) {\n        console.warn('Inputs.vexport: ' + e.message);\n        dados = null;\n        situacao('Wrong Data Format');\n        return null;\n      }\n    }\n\n    // ---- código equivalente na DataT ----\n    function atualizarCodigo() {\n      if (!elCodigo.hidden) elCodigo.textContent = 'let datastring = ' + formato().funcao + '(' + nomeArr + ');';\n    }\n    elBtCod.addEventListener('click', function () {\n      elCodigo.hidden = !elCodigo.hidden;\n      elBtCod.classList.toggle('on', !elCodigo.hidden);\n      atualizarCodigo();\n    });\n\n    // ---- arquivo ----\n    function nomeArquivo() { // \"precos\" -> \"precos.csv\"; \"precos.json\" com CSV selecionado -> \"precos.csv\"\n      return (elNome.value.trim().replace(/\\.(csv|json)$/i, '') || 'data') + '.' + elFormato.value;\n    }\n    elBaixar.addEventListener('click', function () {\n      var texto = gerar();\n      if (texto === null) return;\n      var url = URL.createObjectURL(new Blob([texto], { type: formato().tipo }));\n      var a = document.createElement('a');\n      a.href = url; a.download = nomeArquivo(); a.style.display = 'none';\n      document.body.appendChild(a); a.click(); a.remove();\n      setTimeout(function () { URL.revokeObjectURL(url); }, 2000);\n    });\n\n    // trocar o formato muda o valor da variável: reexecuta o notebook\n    elFormato.addEventListener('change', function () { atualizarCodigo(); reexecutar(); });\n\n    function receber(d) {\n      var vazio = d === undefined || d === null || (Array.isArray(d) && !d.length);\n      dados = tabularVex(d) ? d : null;\n      var n = dados ? dados.length - (Array.isArray(dados[0]) ? 1 : 0) : 0; // sem contar o cabeçalho\n      situacao(dados ? n + (n === 1 ? ' linha' : ' linhas') : vazio ? 'No Data' : 'Wrong Data Format');\n      atualizarCodigo();\n    }\n    situacao('No Data');\n\n    return {\n      el: el,\n      receber: receber,\n      nomear: function (n) { nomeArr = n; },\n      resultado: function () { var t = gerar(); return t === null ? '' : t; }\n    };\n  }\n\n  function vexport(dados, formato, nome) {\n    // também aceita Inputs.vexport(\"csv\", \"nome\"), sem dados: a interface mostra \"No Data\"\n    if (typeof dados === 'string' && FORMATOS_VEX[dados.trim().toLowerCase()] && arguments.length \u003c= 2) {\n      console.warn('Inputs.vexport: faltam os dados. Use Inputs.vexport(dados, \"' + dados + '\"' +\n        (formato !== undefined ? ', ' + JSON.stringify(formato) : '') + ').');\n      nome = formato; formato = dados; dados = undefined;\n    }\n    var c = chave('vexport');\n    // se os argumentos escritos na célula mudarem, a interface recomeça com eles\n    var assinatura = JSON.stringify([formato == null ? null : String(formato), nome == null ? null : String(nome)]);\n    var st = estados[c.chave];\n    if (!st || st.assinatura !== assinatura) {\n      st = estados[c.chave] = criarVexport(formato, nome);\n      st.assinatura = assinatura;\n    }\n    st.nomear(argumento(c.celula, 'vexport', c.n));\n    st.receber(dados);\n    montar(c.celula, st.el);\n    return st.resultado();\n  }\n\n  // =============================================================================================\n  // Inputs.vselect(dados, tipo, filtro)\n  //   Versão de célula do bloco vselect do Canvas Infinito (selecte, selecta e selectp da DataT).\n  //   Mostra a interface (tipo e filtro) e devolve as linhas de `dados` selecionadas pelo texto\n  //   digitado — todas, se o filtro estiver vazio. O notebook é reexecutado ao trocar o tipo e\n  //   quando o filtro muda (na pausa da digitação ou com Enter).\n  //     dados   array de objetos; a busca olha todas as colunas\n  //     tipo    \"exclude\" (padrão)  selecte(): linhas com TODAS as palavras\n  //             \"add\"               selecta(): linhas com QUALQUER uma das palavras\n  //             \"regex\"             selectp(): linhas que casam com a expressão regular\n  //     filtro  filtro inicial: palavras separadas por espaço ou, no regex, /padrão/i (ou um RegExp)\n  //   Cada palavra é uma expressão regular, como na DataT. Sem dados válidos, devolve [].\n  // =============================================================================================\n\n  var PAUSA_VSL = 200; // ms sem digitar antes de aplicar o filtro\n\n  var CSS_VSL =\n    '.vsl{display:grid;grid-template-columns:minmax(0,1fr) 28px;gap:8px;padding:6px 0;max-width:640px;' +\n      'color:var(--theme-text,#242424);font:12px/14px ui-sans-serif,-apple-system,BlinkMacSystemFont,\"Segoe UI\",Roboto,sans-serif}' +\n    '.vsl [hidden]{display:none!important}' +\n    '.vsl select,.vsl input,.vsl button{width:100%;height:28px;margin:0;padding:0 6px;font:inherit;color:var(--theme-text,#242424);' +\n      'background:var(--theme-bg,#fff);border:1px solid var(--theme-text,#242424);border-radius:0;box-sizing:border-box}' +\n    '.vsl-tipo{grid-column:1/-1}' +\n    '.vsl hr{grid-column:1/-1;width:100%;height:0;margin:1px 0;border:0;border-top:1px solid var(--theme-line,#ddd)}' +\n    '.vsl input::placeholder{color:var(--theme-muted,#888);opacity:1}' +\n    '.vsl .vsl-cod{padding:0;display:flex;align-items:center;justify-content:center;cursor:pointer;background:transparent;' +\n      'color:var(--theme-muted,#888);border-color:var(--theme-line,#ddd)}' +\n    '.vsl .vsl-cod:hover,.vsl .vsl-cod.on{color:var(--theme-text,#242424);border-color:var(--theme-text,#242424)}' +\n    '.vsl-info{grid-column:1/-1;line-height:16px;color:var(--theme-muted,#888);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +\n    '.vsl-codigo{grid-column:1/-1;margin:0;padding:6px 8px;border-left:2px solid var(--theme-line,#ddd);color:var(--theme-text,#242424);' +\n      'font:12px/18px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;user-select:text;-webkit-user-select:text}';\n\n  function injetarCSSVsl() {\n    if (document.getElementById('vsl-css')) return;\n    var s = document.createElement('style');\n    s.id = 'vsl-css'; s.textContent = CSS_VSL;\n    document.head.appendChild(s);\n  }\n\n  // ---- cópias das funções da DataT, para funcionar também sem ela ----\n  const selectDataT = function (arr, fun, arr2) {\n    let newarr = [];\n    for (let i = 0; i \u003c arr.length; i++) {\n      fun(newarr, arr[i], arr2);\n    }\n    return newarr;\n  };\n\n  const patterncheck = function (n, arr, patt) {\n    let mark = false;\n    for (let k = 0; k \u003c Object.keys(arr).length; k++) {\n      if (patt.test(arr[Object.keys(arr)[k]])) {\n        mark = true;\n      }\n    }\n    if (mark) {\n      n.push(arr);\n    }\n  };\n\n  const selectp = function (oldarray, patt) {\n    return selectDataT(oldarray, patterncheck, patt);\n  };\n\n  const multipatterncheck_add = function (n, arr, patt) {\n    if (patt != \"\" || typeof patt != \"undefined\") {\n      let mark = false;\n      let multipatt = patt.split(\" \");\n      let regextrans = \"\";\n      for (let m = 0; m \u003c multipatt.length; m++) {\n        for (let k = 0; k \u003c Object.keys(arr).length; k++) {\n          regextrans = new RegExp(multipatt[m], \"i\");\n          if (regextrans.test(arr[Object.keys(arr)[k]])) {\n            mark = true;\n          }\n        }\n      }\n      if (mark) {\n        n.push(arr);\n      }\n    } else {\n      n.push(arr);\n    }\n  };\n\n  const selecta = function (oldarray, str) {\n    return selectDataT(oldarray, multipatterncheck_add, str);\n  };\n\n  const multipatterncheck_exclude = function (n, arr, patt) {\n    if (patt != \"\" || typeof patt != \"undefined\") {\n      let multipatt = patt.split(\" \");\n      let regextrans = \"\";\n      let allcheck = [];\n      let mark = true;\n      for (let i = 0; i \u003c multipatt.length; i++) {\n        allcheck[multipatt[i]] = false;\n      }\n      for (let k = 0; k \u003c Object.keys(arr).length; k++) {\n        for (let m = 0; m \u003c multipatt.length; m++) {\n          regextrans = new RegExp(multipatt[m], \"i\");\n          if (regextrans.test(arr[Object.keys(arr)[k]])) {\n            allcheck[multipatt[m]] = true;\n          }\n        }\n      }\n      for (let i = 0; i \u003c multipatt.length; i++) {\n        if (allcheck[multipatt[i]] == false) {\n          mark = false;\n        }\n      }\n      if (mark) {\n        n.push(arr);\n      }\n    } else {\n      n.push(arr);\n    }\n  };\n\n  const selecte = function (oldarray, str) {\n    return selectDataT(oldarray, multipatterncheck_exclude, str);\n  };\n\n  // preparar(texto) devolve o segundo argumento da função e como ele se escreve em código;\n  // dá erro se houver uma expressão regular inválida\n  function palavrasVsl(texto) {\n    var t = texto.trim().replace(/\\s+/g, ' ');\n    t.split(' ').forEach(function (p) { new RegExp(p, 'i'); });\n    return { valor: t, codigo: JSON.stringify(t) };\n  }\n  function regexVsl(texto) {\n    var t = texto.trim(), m = /^\\/(.+)\\/([dgimsuvy]*)$/.exec(t);\n    var r = m ? new RegExp(m[1], m[2].replace(/[gy]/g, '')) : new RegExp(t, 'i');\n    return { valor: r, codigo: String(r) };\n  }\n  var TIPOS_VSL = {\n    exclude: { nome: 'selecte', filtrar: selecte, preparar: palavrasVsl, dica: 'all of these words' },\n    add: { nome: 'selecta', filtrar: selecta, preparar: palavrasVsl, dica: 'any of these words' },\n    regex: { nome: 'selectp', filtrar: selectp, preparar: regexVsl, dica: '/pattern/i' }\n  };\n  // null se o tipo não for reconhecido\n  function tipoVsl(t) {\n    t = String(t).trim().toLowerCase();\n    for (var k in TIPOS_VSL) if (t === k || t === TIPOS_VSL[k].nome) return k;\n    return null;\n  }\n  function lerTipoVsl(t, filtro) {\n    if (t === undefined || t === null || t === '') return filtro instanceof RegExp ? 'regex' : 'exclude';\n    var k = tipoVsl(t);\n    if (k) return k;\n    console.warn('Inputs.vselect: tipo \"' + t + '\" desconhecido. Use \"exclude\", \"add\" ou \"regex\".');\n    return 'exclude';\n  }\n\n  function tabularVsl(d) {\n    return Array.isArray(d) && d.length > 0 &&\n      d.every(function (r) { return r !== null && typeof r === 'object' && !Array.isArray(r); });\n  }\n\n  // ---- uma interface vselect (vive entre execuções do notebook) ----\n  function criarVselect(tipoInicial, filtroInicial) {\n    injetarCSSVsl();\n    var el = document.createElement('div');\n    el.className = 'vsl';\n    el.innerHTML =\n      '\u003cselect class=\"vsl-tipo\" aria-label=\"Tipo de seleção\">\u003coption value=\"exclude\">Exclude\u003c/option>\u003coption value=\"add\">Add\u003c/option>\u003coption value=\"regex\">Regex\u003c/option>\u003c/select>' +\n      '\u003chr>' +\n      '\u003cinput type=\"text\" class=\"vsl-filtro\" aria-label=\"Filtro\" spellcheck=\"false\" autocomplete=\"off\" autocapitalize=\"off\">' +\n      '\u003cbutton type=\"button\" class=\"vsl-cod\" title=\"Mostrar a chamada equivalente na DataT\">' +\n        '\u003csvg width=\"13\" height=\"13\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" ' +\n        'stroke-linecap=\"round\" stroke-linejoin=\"round\">\u003cpath d=\"M5.5 4 1.5 8l4 4M10.5 4l4 4-4 4\"/>\u003c/svg>\u003c/button>' +\n      '\u003cdiv class=\"vsl-info\" role=\"status\">\u003c/div>' +\n      '\u003cpre class=\"vsl-codigo\" hidden>\u003c/pre>';\n    var q = function (c) { return el.querySelector('.vsl-' + c); };\n    var elTipo = q('tipo'), elFiltro = q('filtro'), elInfo = q('info'), elBtCod = q('cod'), elCodigo = q('codigo');\n    elTipo.value = lerTipoVsl(tipoInicial, filtroInicial);\n    elFiltro.value = filtroInicial === undefined || filtroInicial === null ? '' : String(filtroInicial);\n\n    var dados = null, aviso = 'No Data';  // aviso: o que mostrar quando não há tabela válida\n    var ultimoDado, ultimo = [];          // última entrada recebida e último resultado válido\n    var espera = 0, nomeArr = 'arr';\n\n    function tipo() { return TIPOS_VSL[elTipo.value]; }\n    function preparar() { try { return tipo().preparar(elFiltro.value); } catch (e) { return null; } }\n\n    // ---- código equivalente na DataT ----\n    function atualizarCodigo() {\n      if (elCodigo.hidden) return;\n      var p = preparar();\n      elCodigo.textContent = p ? tipo().nome + '(' + nomeArr + ', ' + p.codigo + ')' : '// Invalid Pattern';\n    }\n    elBtCod.addEventListener('click', function () {\n      elCodigo.hidden = !elCodigo.hidden;\n      elBtCod.classList.toggle('on', !elCodigo.hidden);\n      atualizarCodigo();\n    });\n\n    // ---- mudanças na interface: a variável recebe a nova seleção ----\n    function aplicar() {\n      clearTimeout(espera); espera = 0;\n      elFiltro.placeholder = tipo().dica;\n      atualizarCodigo();\n      if (!preparar()) { // filtro ainda incompleto (ex.: um parêntese aberto): espera o resto\n        if (dados) elInfo.textContent = 'Invalid Pattern';\n        return;\n      }\n      reexecutar();\n    }\n    elTipo.addEventListener('change', aplicar);\n    elFiltro.addEventListener('input', function () {\n      clearTimeout(espera);\n      espera = setTimeout(aplicar, PAUSA_VSL);\n    });\n    elFiltro.addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.isComposing) aplicar(); });\n\n    // ---- execução do notebook ----\n    function receber(d) {\n      var novos = d !== ultimoDado;\n      ultimoDado = d;\n      dados = tabularVsl(d) ? d : null;\n      aviso = d === undefined || d === null || (Array.isArray(d) && !d.length) ? 'No Data' : 'Wrong Data Format';\n      elFiltro.placeholder = tipo().dica;\n      atualizarCodigo();\n      if (!dados) { elInfo.textContent = aviso; ultimo = []; return; }\n      var p = preparar();\n      if (!p) {\n        // filtro inválido: mantém o último resultado; com dados novos, esvazia, para não deixar\n        // adiante linhas dos dados antigos\n        elInfo.textContent = 'Invalid Pattern';\n        if (novos) ultimo = [];\n        return;\n      }\n      ultimo = tipo().filtrar(dados, p.valor);\n      elInfo.textContent = ultimo.length + ' de ' + dados.length + (dados.length === 1 ? ' linha' : ' linhas');\n    }\n\n    return {\n      el: el,\n      receber: receber,\n      nomear: function (n) { nomeArr = n; },\n      resultado: function () { return dados ? ultimo : []; }\n    };\n  }\n\n  function vselect(dados, tipo, filtro) {\n    // também aceita Inputs.vselect(\"add\", \"mesa\"), sem dados: a interface mostra \"No Data\"\n    if (typeof dados === 'string' && tipoVsl(dados) && arguments.length \u003c= 2) {\n      console.warn('Inputs.vselect: faltam os dados. Use Inputs.vselect(dados, \"' + dados + '\"' +\n        (tipo !== undefined ? ', ' + JSON.stringify(String(tipo)) : '') + ').');\n      filtro = tipo; tipo = dados; dados = undefined;\n    }\n    var c = chave('vselect');\n    // se os argumentos escritos na célula mudarem, a interface recomeça com eles\n    var assinatura = JSON.stringify([tipo == null ? null : String(tipo), filtro == null ? null : String(filtro)]);\n    var st = estados[c.chave];\n    if (!st || st.assinatura !== assinatura) {\n      st = estados[c.chave] = criarVselect(tipo, filtro);\n      st.assinatura = assinatura;\n    }\n    st.nomear(argumento(c.celula, 'vselect', c.n));\n    st.receber(dados);\n    montar(c.celula, st.el);\n    return st.resultado();\n  }\n\n  window.Inputs = Object.assign(window.Inputs || {}, { vbtwfilter: vbtwfilter, vexport: vexport, vselect: vselect });\n})();\n\u003c/script>\n\n\u003cstyle id=\"notebook-theme-system\">\n:root{\n  --theme-bg:#ffffff;\n  --theme-text:#242424;\n  --theme-muted:#8a8a8a;\n  --theme-line:#e8e8e8;\n  --theme-hover:#f4f4f4;\n  --theme-code:#f8f8f7;\n  --theme-accent:#4b72d8;\n  --theme-secondary:#6a5acd;\n  --theme-error:#b42318;\n}\nbody{background:var(--theme-bg);color:var(--theme-text)}\n.code-editor{background:#aaaaaa26}\n.code-editor pre{background:transparent !important}\n.code-editor pre code.hljs{background:transparent !important;color:var(--theme-text)}\n.code-toggle:hover{background:var(--theme-hover);color:var(--theme-text)}\n.output{color:var(--theme-text);border-left-color:transparent}\n.context-menu{background:var(--theme-bg);color:var(--theme-text);border-color:var(--theme-line)}\n.menu-item{color:var(--theme-text)}\n.menu-item:hover{background:var(--theme-hover)}\n.menu-item.active{background:var(--theme-hover);color:var(--theme-accent)}\n.cell-type{color:var(--theme-muted)}\n.cell-type:hover{color:var(--theme-text)}\n.gutter:hover::before{background:var(--theme-muted);box-shadow:0 6px 0 var(--theme-muted),0 12px 0 var(--theme-muted),5px 0 0 var(--theme-muted),5px 6px 0 var(--theme-muted),5px 12px 0 var(--theme-muted)}\n.error{color:var(--theme-error)}\n.markdown-output a{color:var(--theme-accent)}\n::selection{background:var(--theme-accent);color:var(--theme-bg)}\n\u003c/style>\n\n\u003c/head>\n\n\u003cbody>\n\u003cinput id=\"local-notebook-import\" type=\"file\" accept=\".html,.htm,text/html\" hidden>\n\u003cstyle id=\"notebook-global-css\">\u003c/style>\n\u003cmain id=\"document\">\u003c/main>\n\n\u003cdiv id=\"context-menu\">\n  \u003cdiv class=\"menu-title\">Tipo da célula\u003c/div>\n  \u003cbutton class=\"menu-item\" data-type=\"javascript\">\n    \u003cspan class=\"menu-icon\">JS\u003c/span> JavaScript\n  \u003c/button>\n  \u003cbutton class=\"menu-item\" data-type=\"typescript\">\n    \u003cspan class=\"menu-icon\">TS\u003c/span> TypeScript\n  \u003c/button>\n  \u003cbutton class=\"menu-item\" data-type=\"p5\">\n    \u003cspan class=\"menu-icon\">p5\u003c/span> P5.js\n  \u003c/button>\n  \u003cbutton class=\"menu-item\" data-type=\"html\">\n    \u003cspan class=\"menu-icon\">&lt;/&gt;\u003c/span> HTML\n  \u003c/button>\n  \u003cbutton class=\"menu-item\" data-type=\"css\">\n    \u003cspan class=\"menu-icon\">CSS\u003c/span> CSS\n  \u003c/button>\n  \u003cbutton class=\"menu-item\" data-type=\"markdown\">\n    \u003cspan class=\"menu-icon\">MD\u003c/span> Markdown\n  \u003c/button>\n\u003c/div>\n\n\u003cscript>\n(() => {\n  \"use strict\";\n\n  const root = document.querySelector(\"#document\");\n  const contextMenu = document.querySelector(\"#context-menu\");\n\n  const cells = [];\n  let nextId = 1;\n  let draggedId = null;\n  let activeCellId = null;\n  let contextCellId = null;\n\n  const STORAGE_KEY = \"vanilla-notebook-document-v1\";\n\n  const HIGHLIGHT_CDN =\n    \"https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.12.0/styles/\";\n\n  // Nomes amigáveis podem ser usados diretamente em ?temptheme=...\n  // Também aceitamos o caminho relativo de qualquer tema disponível no\n  // pacote do Highlight.js, por exemplo:\n  // ?temptheme=base16%2Fgruvbox-dark-hard\n  const THEME_ALIASES = {\n    \"auto\": null,\n    \"light\": \"github\",\n    \"github\": \"github\",\n    \"github dark\": \"github-dark\",\n    \"github-dark\": \"github-dark\",\n    \"github dark dimmed\": \"github-dark-dimmed\",\n    \"dracula\": \"dracula\",\n    \"nord\": \"nord\",\n    \"monokai\": \"monokai\",\n    \"one dark\": \"atom-one-dark\",\n    \"one-dark\": \"atom-one-dark\",\n    \"solarized dark\": \"solarized-dark\",\n    \"solarized-dark\": \"solarized-dark\",\n    \"solarized light\": \"solarized-light\",\n    \"solarized-light\": \"solarized-light\",\n    \"gruvbox dark\": \"base16/gruvbox-dark-medium\",\n    \"gruvbox-dark\": \"base16/gruvbox-dark-medium\",\n    \"gruvbox light\": \"base16/gruvbox-light-medium\",\n    \"gruvbox-light\": \"base16/gruvbox-light-medium\"\n  };\n\n  function normalizeThemeName(value){\n    return String(value || \"\")\n      .trim()\n      .replace(/\\.css$/i, \"\")\n      .replace(/\\s+/g, \" \")\n      .toLowerCase();\n  }\n\n  function resolveHighlightTheme(value){\n    let raw = String(value || \"\").trim();\n    if(!raw || normalizeThemeName(raw) === \"auto\"){\n      return window.matchMedia(\"(prefers-color-scheme: dark)\").matches\n        ? \"github-dark\"\n        : \"github\";\n    }\n\n    const normalized = normalizeThemeName(raw);\n    if(THEME_ALIASES[normalized]) return THEME_ALIASES[normalized];\n\n    // Permite qualquer nome de arquivo/caminho existente no diretório\n    // de estilos do Highlight.js.\n    return raw\n      .replace(/^styles\\//i, \"\")\n      .replace(/\\.css$/i, \"\")\n      .replace(/^\\/+|\\/+$/g, \"\");\n  }\n\n  function hexToRgb(value){\n    const m = String(value || \"\").trim().match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);\n    if(!m) return null;\n    const h = m[1].length === 3 ? m[1].split(\"\").map(x => x+x).join(\"\") : m[1];\n    return {\n      r: parseInt(h.slice(0,2),16),\n      g: parseInt(h.slice(2,4),16),\n      b: parseInt(h.slice(4,6),16)\n    };\n  }\n\n  function rgbToHex(rgb){\n    const c = n => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2,\"0\");\n    return \"#\" + c(rgb.r) + c(rgb.g) + c(rgb.b);\n  }\n\n  function mixColors(a, b, amount){\n    const ca = hexToRgb(a), cb = hexToRgb(b);\n    if(!ca || !cb) return a || b;\n    return rgbToHex({\n      r: ca.r + (cb.r-ca.r)*amount,\n      g: ca.g + (cb.g-ca.g)*amount,\n      b: ca.b + (cb.b-ca.b)*amount\n    });\n  }\n\n  function createHighlightProbe(){\n    const host = document.createElement(\"div\");\n    host.setAttribute(\"aria-hidden\", \"true\");\n    host.style.cssText =\n      \"position:fixed;left:-10000px;top:-10000px;width:1px;height:1px;\" +\n      \"overflow:hidden;pointer-events:none;opacity:0;\";\n    host.innerHTML =\n      '\u003cpre class=\"hljs\">\u003ccode class=\"hljs\">' +\n        '\u003cspan class=\"hljs-comment\">comment\u003c/span>' +\n        '\u003cspan class=\"hljs-keyword\">keyword\u003c/span>' +\n        '\u003cspan class=\"hljs-string\">string\u003c/span>' +\n        '\u003cspan class=\"hljs-number\">123\u003c/span>' +\n        '\u003cspan class=\"hljs-built_in\">built_in\u003c/span>' +\n        '\u003cspan class=\"hljs-title\">title\u003c/span>' +\n        '\u003cspan class=\"hljs-deletion\">deletion\u003c/span>' +\n      '\u003c/code>\u003c/pre>';\n    document.body.appendChild(host);\n    return host;\n  }\n\n  function readHighlightColors(){\n    const probe = createHighlightProbe();\n    const code = probe.querySelector(\"code\");\n    const read = selector => {\n      const el = probe.querySelector(selector);\n      if(!el) return null;\n      const cs = getComputedStyle(el);\n      return cs.color && cs.color !== \"rgba(0, 0, 0, 0)\" ? cs.color : null;\n    };\n    const bg = getComputedStyle(code).backgroundColor;\n    const text = read(\"code\") || getComputedStyle(code).color;\n    const comment = read(\".hljs-comment\") || text;\n    const keyword = read(\".hljs-keyword\") || text;\n    const string = read(\".hljs-string\") || keyword;\n    const deletion = read(\".hljs-deletion\") || keyword;\n\n    document.body.removeChild(probe);\n\n    function cssColorToHex(value, fallback){\n      const m = String(value || \"\").match(\n        /^rgba?\\(([\\d.]+),\\s*([\\d.]+),\\s*([\\d.]+)/\n      );\n      return m ? rgbToHex({r:+m[1],g:+m[2],b:+m[3]}) : fallback;\n    }\n\n    const bgHex = cssColorToHex(bg, getComputedStyle(document.body).backgroundColor);\n    const textHex = cssColorToHex(text, \"#242424\");\n    const mutedHex = cssColorToHex(comment, mixColors(textHex,bgHex,.55));\n    const accentHex = cssColorToHex(keyword, \"#4b72d8\");\n    const secondaryHex = cssColorToHex(string, accentHex);\n    const errorHex = cssColorToHex(deletion, \"#b42318\");\n\n    return {\n      bg: bgHex,\n      text: textHex,\n      muted: mutedHex,\n      line: mixColors(bgHex, textHex, .16),\n      hover: mixColors(bgHex, textHex, .07),\n      code: bgHex,\n      accent: accentHex,\n      secondary: secondaryHex,\n      error: errorHex\n    };\n  }\n\n  function applyTheme(requested){\n    const highlightName = resolveHighlightTheme(requested);\n    const highlightLink = document.getElementById(\"highlight-theme\");\n\n    if(highlightLink){\n      const desiredHref = HIGHLIGHT_CDN + highlightName + \".min.css\";\n      if(highlightLink.getAttribute(\"href\") !== desiredHref){\n        highlightLink.href = desiredHref;\n      }\n      const sync = () => syncNotebookToHighlightTheme();\n      highlightLink.addEventListener(\"load\", sync, {once:true});\n      highlightLink.addEventListener(\"error\", () => {\n        // Se um nome arbitrário não existir, voltamos ao GitHub.\n        if(highlightName !== \"github\"){\n          highlightLink.href = HIGHLIGHT_CDN + \"github.min.css\";\n          highlightLink.addEventListener(\"load\", sync, {once:true});\n        }\n      }, {once:true});\n    }\n\n    document.documentElement.dataset.theme = highlightName;\n    // Aplica imediatamente uma paleta provisória derivada do tema anterior.\n    syncNotebookToHighlightTheme();\n  }\n\n  function syncNotebookToHighlightTheme(){\n    if(!document.body) return;\n    const t = readHighlightColors();\n    const rootStyle = document.documentElement.style;\n\n    rootStyle.setProperty(\"--theme-bg\", t.bg);\n    rootStyle.setProperty(\"--theme-text\", t.text);\n    rootStyle.setProperty(\"--theme-muted\", t.muted);\n    rootStyle.setProperty(\"--theme-line\", t.line);\n    rootStyle.setProperty(\"--theme-hover\", t.hover);\n    rootStyle.setProperty(\"--theme-code\", t.code);\n    rootStyle.setProperty(\"--theme-accent\", t.accent);\n    rootStyle.setProperty(\"--theme-secondary\", t.secondary);\n    rootStyle.setProperty(\"--theme-error\", t.error);\n\n    // Compatibilidade com o CSS original do notebook.\n    rootStyle.setProperty(\"--text\", t.text);\n    rootStyle.setProperty(\"--muted\", t.muted);\n    rootStyle.setProperty(\"--line\", t.line);\n    rootStyle.setProperty(\"--hover\", t.hover);\n    rootStyle.setProperty(\"--code\", t.code);\n    rootStyle.setProperty(\"--accent\", t.accent);\n    rootStyle.setProperty(\"--error\", t.error);\n  }\n\n  const urlTheme = new URLSearchParams(window.location.search).get(\"temptheme\");\n  if(document.readyState === \"loading\"){\n    document.addEventListener(\"DOMContentLoaded\", () => applyTheme(urlTheme || \"auto\"), {once:true});\n  }else{\n    applyTheme(urlTheme || \"auto\");\n  }\n\n  function saveDocument() {\n    try {\n      localStorage.setItem(STORAGE_KEY, JSON.stringify({\n        nextId,\n        cells: cells.map(cell => ({\n          id: cell.id,\n          code: cell.code,\n          type: cell.type,\n          hidden: !!cell.hidden\n        }))\n      }));\n    } catch (error) {\n      console.warn(\"Não foi possível salvar o documento no localStorage.\", error);\n    }\n  }\n\n  function loadDocument() {\n    try {\n      const raw = localStorage.getItem(STORAGE_KEY);\n      if (!raw) return false;\n\n      const saved = JSON.parse(raw);\n      if (!saved || !Array.isArray(saved.cells) || !saved.cells.length) return false;\n\n      cells.length = 0;\n      saved.cells.forEach(savedCell => {\n        cells.push({\n          id: savedCell.id || \"cell-\" + nextId++,\n          code: typeof savedCell.code === \"string\" ? savedCell.code : \"\",\n          type: savedCell.type || \"javascript\",\n          hidden: !!savedCell.hidden,\n          output: []\n        });\n      });\n\n      nextId = Math.max(\n        Number(saved.nextId) || 1,\n        ...cells.map(cell => {\n          const match = String(cell.id).match(/(\\d+)$/);\n          return match ? Number(match[1]) + 1 : 1;\n        })\n      );\n\n      ensureTrailingEmptyCell();\n      return true;\n    } catch (error) {\n      console.warn(\"Não foi possível restaurar o documento do localStorage.\", error);\n      return false;\n    }\n  }\n\n  function createCell(code = \"\", type = \"javascript\") {\n    return {\n      id: \"cell-\" + nextId++,\n      code,\n      type,\n      output: []\n    };\n  }\n\n  cells.push(createCell(\n`const numeros = [1, 2, 3, 4, 5];\n\ndisplay(numeros);`,\n    \"javascript\"\n  ));\n\n  cells.push(createCell(\n`const quadrados = numeros.map(n => n * n);\n\ndisplay(quadrados);`,\n    \"javascript\"\n  ));\n\n  cells.push(createCell(\"\", \"javascript\"));\n\n  const restoredFromStorage = loadDocument();\n\n  function isLastCell(cell) {\n    return cells[cells.length - 1] === cell;\n  }\n\n  function ensureTrailingEmptyCell() {\n    if (!cells.length || cells[cells.length - 1].code.trim() !== \"\") {\n      const previous = cells[cells.length - 1];\n      cells.push(createCell(\"\", previous ? previous.type : \"javascript\"));\n    }\n\n    while (\n      cells.length > 1 &&\n      cells[cells.length - 1].code.trim() === \"\" &&\n      cells[cells.length - 2].code.trim() === \"\"\n    ) {\n      cells.splice(cells.length - 2, 1);\n    }\n  }\n\n  function resizeTextarea(ta) {\n    ta.style.height = \"auto\";\n    ta.style.height = Math.max(38, ta.scrollHeight) + \"px\";\n  }\n\n  function escapeHtml(value) {\n    return String(value).replace(/[&\u003c>\"']/g, char => ({\n      \"&\":\"&amp;\",\n      \"\u003c\":\"&lt;\",\n      \">\":\"&gt;\",\n      '\"':\"&quot;\",\n      \"'\":\"&#39;\"\n    }[char]));\n  }\n\n  function renderValue(value) {\n    if (value instanceof Error) {\n      return `\u003cdiv class=\"error\">${escapeHtml(value.stack || value.message)}\u003c/div>`;\n    }\n\n    if (value instanceof Node) {\n      const wrapper = document.createElement(\"div\");\n      wrapper.appendChild(value.cloneNode(true));\n      return wrapper.innerHTML;\n    }\n\n    if (value === null) return \"\u003cpre>null\u003c/pre>\";\n    if (value === undefined) return \"\u003cpre>undefined\u003c/pre>\";\n\n    if (typeof value === \"string\") {\n      return `\u003cdiv class=\"text\">${escapeHtml(value)}\u003c/div>`;\n    }\n\n    if (typeof value === \"object\") {\n      try {\n        return `\u003cpre>${escapeHtml(JSON.stringify(value, null, 2, (_, v) =>\n          typeof v === \"bigint\" ? v.toString() + \"n\" : v\n        ))}\u003c/pre>`;\n      } catch {\n        return `\u003cpre>${escapeHtml(String(value))}\u003c/pre>`;\n      }\n    }\n\n    return `\u003cpre>${escapeHtml(String(value))}\u003c/pre>`;\n  }\n\n  function languageFor(type) {\n    return {\n      javascript: \"javascript\",\n      typescript: \"typescript\",\n      p5: \"javascript\",\n      html: \"xml\",\n      markdown: \"markdown\"\n    }[type] || \"javascript\";\n  }\n\n  function highlightCode(code, type) {\n    const language = languageFor(type);\n    const value = code || \" \";\n\n    try {\n      return hljs.highlight(value, { language }).value;\n    } catch {\n      return escapeHtml(value);\n    }\n  }\n\n  function closeContextMenu() {\n    contextMenu.classList.remove(\"open\");\n    contextCellId = null;\n  }\n\n  function openContextMenu(event, cell) {\n    event.preventDefault();\n    event.stopPropagation();\n\n    contextCellId = cell.id;\n\n    contextMenu.querySelectorAll(\".menu-item\").forEach(item => {\n      item.classList.toggle(\"active\", item.dataset.type === cell.type);\n    });\n\n    contextMenu.classList.add(\"open\");\n\n    const margin = 8;\n    const rect = contextMenu.getBoundingClientRect();\n\n    let x = event.clientX;\n    let y = event.clientY;\n\n    if (x + rect.width > window.innerWidth - margin) {\n      x = window.innerWidth - rect.width - margin;\n    }\n\n    if (y + rect.height > window.innerHeight - margin) {\n      y = window.innerHeight - rect.height - margin;\n    }\n\n    contextMenu.style.left = Math.max(margin, x) + \"px\";\n    contextMenu.style.top = Math.max(margin, y) + \"px\";\n  }\n\n  contextMenu.addEventListener(\"click\", event => {\n    const item = event.target.closest(\".menu-item\");\n    if (!item || !contextCellId) return;\n\n    const cell = cells.find(c => c.id === contextCellId);\n    if (!cell) return;\n\n    const oldType = cell.type;\n    const newType = item.dataset.type;\n\n    cell.type = newType;\n    closeContextMenu();\n    render();\n\n    // Mantém a posição do cursor quando possível.\n    if (cell.code.trim()) focusCell(cell.id);\n  });\n\n  document.addEventListener(\"mousedown\", event => {\n    if (!contextMenu.contains(event.target)) closeContextMenu();\n  });\n\n  window.addEventListener(\"scroll\", closeContextMenu, true);\n  window.addEventListener(\"resize\", closeContextMenu);\n\n  function focusCell(id) {\n    // reexecuções disparadas por Inputs (ou pelo canvas) não roubam o foco nem rolam a página\n    if (window.__omniNoFocus) return;\n    requestAnimationFrame(() => {\n      const ta = document.querySelector(`[data-id=\"${id}\"] textarea`);\n      if (!ta) return;\n\n      ta.focus();\n      ta.selectionStart = ta.selectionEnd = ta.value.length;\n      resizeTextarea(ta);\n    });\n  }\n\n  /*\n   * -------------------------\n   * JavaScript / TypeScript\n   * -------------------------\n   */\n\n  function extractDeclaredNames(code) {\n    const names = new Set();\n\n    const declarationRegex = /\\b(?:let|const|var)\\s+([^;]+)/g;\n    let match;\n\n    while ((match = declarationRegex.exec(code))) {\n      let declaration = match[1];\n\n      declaration = declaration.split(/\\b(?:for|if|while|switch|catch)\\b/)[0];\n\n      declaration = declaration.replace(\n        /([\"'`])(?:\\\\.|(?!\\1)[\\s\\S])*\\1/g,\n        \"\"\n      );\n\n      const parts = [];\n      let current = \"\";\n      let depth = 0;\n\n      for (const char of declaration) {\n        if (\"([{\".includes(char)) depth++;\n        if (\")]}\".includes(char)) depth--;\n\n        if (char === \",\" && depth === 0) {\n          parts.push(current);\n          current = \"\";\n        } else {\n          current += char;\n        }\n      }\n\n      parts.push(current);\n\n      for (let part of parts) {\n        part = part.split(\"=\")[0].trim();\n\n        if (/^[A-Za-z_$][\\w$]*$/.test(part)) {\n          names.add(part);\n        }\n      }\n    }\n\n    return [...names];\n  }\n\n  function transformDeclarations(code) {\n    /*\n     * A transformação mantém o modelo de notebook:\n     *\n     *   const x = 10\n     *\n     * vira:\n     *\n     *   __state.x = 10\n     *\n     * Isso torna o valor persistente entre células.\n     */\n    return code.replace(\n      /\\b(let|const|var)\\s+([A-Za-z_$][\\w$]*)/g,\n      \"__state.$2\"\n    );\n  }\n\n  /*\n   * -------------------------\n   * Markdown\n   * -------------------------\n   */\n\n  function executeMarkdown(cell) {\n    cell.output = [{\n      __html: marked.parse(cell.code)\n    }];\n  }\n\n  /*\n   * -------------------------\n   * HTML\n   * -------------------------\n   */\n\n  function executeHtml(cell) {\n    let html = cell.code;\n\n    // Scripts externos definidos em células HTML devem ser adicionados\n    // como nós reais ao \u003chead>; scripts inseridos via innerHTML não executam.\n    const externalScriptPattern = /\u003cscript\\b[^>]*\\bsrc\\s*=/i;\n    if (externalScriptPattern.test(html)) {\n      const parsed = new DOMParser().parseFromString(html, \"text/html\");\n\n      parsed.querySelectorAll(\"script[src]\").forEach(sourceScript => {\n        const sourceUrl = new URL(sourceScript.getAttribute(\"src\"), document.baseURI).href;\n        const sourceType = (sourceScript.getAttribute(\"type\") || \"\").trim().toLowerCase();\n\n        // Evita carregar novamente o mesmo script externo. Compara a URL\n        // absoluta e o tipo do script, incluindo scripts já presentes no head.\n        const alreadyLoaded = Array.from(document.head.querySelectorAll(\"script[src]\")).some(existingScript => {\n          const existingUrl = new URL(existingScript.getAttribute(\"src\"), document.baseURI).href;\n          const existingType = (existingScript.getAttribute(\"type\") || \"\").trim().toLowerCase();\n          return existingUrl === sourceUrl && existingType === sourceType;\n        });\n\n        if (!alreadyLoaded) {\n          const headScript = document.createElement(\"script\");\n\n          // Preserva os atributos originais: src, type, integrity, crossorigin,\n          // async, defer, nomodule e quaisquer outros atributos personalizados.\n          for (const attribute of sourceScript.attributes) {\n            headScript.setAttribute(attribute.name, attribute.value);\n          }\n\n          document.head.appendChild(headScript);\n        }\n\n        // A tag não permanece como conteúdo visual da célula.\n        sourceScript.remove();\n      });\n\n      html = parsed.body.innerHTML;\n    }\n\n    cell.output = [{\n      __html: html\n    }];\n  }\n\n  /*\n   * -------------------------\n   * CSS\n   * -------------------------\n   */\n\n  function executeCss(cell) {\n    // CSS is global document state. It intentionally has no local output.\n    cell.output = [];\n    refreshGlobalCss();\n  }\n\n  function refreshGlobalCss() {\n    const host = document.getElementById(\"notebook-global-css\");\n    if (!host) return;\n\n    host.textContent = cells\n      .filter(cell => cell.type === \"css\" && cell.code.trim())\n      .map(cell => `/* CSS cell ${cell.id} */\\n${cell.code}`)\n      .join(\"\\n\\n\");\n  }\n\n  /*\n   * -------------------------\n   * P5.js\n   * -------------------------\n   *\n   * Cada célula P5 possui um div exclusivo no output:\n   *\n   *   \u003cdiv id=\"p5-cell-123\">\u003c/div>\n   *\n   * O p5 é executado em modo de instância. Além disso, createCanvas()\n   * é interceptado para que o canvas seja automaticamente anexado\n   * ao div da própria célula.\n   *\n   * Assim o usuário pode escrever simplesmente:\n   *\n   *   function setup() {\n   *     createCanvas(400, 300);\n   *   }\n   *\n   * sem precisar escrever:\n   *\n   *   var myCanvas = ...\n   *   myCanvas.parent(...)\n   *\n   * O notebook faz isso automaticamente.\n   */\n\n  function prepareP5Output(cell) {\n    const id = \"p5-output-\" + cell.id;\n    cell.output = [{\n      __p5: true,\n      id\n    }];\n  }\n\n  function executeP5(cell) {\n    prepareP5Output(cell);\n\n    /*\n     * P5 roda de maneira independente das células JS.\n     * Ao reexecutar o notebook, o canvas anterior é removido.\n     */\n    requestAnimationFrame(() => {\n      const host = document.getElementById(\n        \"p5-output-\" + cell.id\n      );\n\n      if (!host) return;\n\n      try {\n        new p5(p => {\n          /*\n           * createCanvas é encapsulado para que seu resultado seja\n           * automaticamente associado ao bloco da célula.\n           */\n          const originalCreateCanvas = p.createCanvas.bind(p);\n\n          p.createCanvas = (...args) => {\n            const canvas = originalCreateCanvas(...args);\n\n            try {\n              canvas.parent(host);\n            } catch {}\n\n            return canvas;\n          };\n\n          /*\n           * O código do usuário é convertido para funções de instância\n           * quando necessário. Para a API usual do p5:\n           *\n           *   function setup() {...}\n           *   function draw() {...}\n           *\n           * transformamos essas duas funções em p.setup/p.draw.\n           */\n          let code = cell.code;\n\n          /*\n           * No notebook, o sketch ocupa o bloco de output da célula.\n           * Portanto, windowWidth/windowHeight não devem representar\n           * a janela inteira do navegador:\n           *\n           *   windowWidth  -> largura interna do bloco P5\n           *   windowHeight -> altura padrão de 550px\n           *\n           * A substituição é feita apenas em células P5 e somente para\n           * referências ao identificador, preservando nomes maiores.\n           */\n          const notebookWidth = Math.max(\n            1,\n            host.clientWidth || host.getBoundingClientRect().width || 1\n          );\n\n          code = code.replace(\n            /\\bwindowWidth\\b/g,\n            String(Math.round(notebookWidth))\n          );\n\n          code = code.replace(\n            /\\bwindowHeight\\b/g,\n            \"550\"\n          );\n\n          code = code.replace(\n            /\\bfunction\\s+setup\\s*\\(/g,\n            \"p.setup = function(\"\n          );\n\n          code = code.replace(\n            /\\bfunction\\s+draw\\s*\\(/g,\n            \"p.draw = function(\"\n          );\n\n          /*\n           * Também suporta:\n           *\n           *   setup = () => {}\n           *   draw = () => {}\n           */\n          code = code.replace(\n            /\\bsetup\\s*=\\s*(?=(?:async\\s*)?\\()/g,\n            \"p.setup = \"\n          );\n\n          code = code.replace(\n            /\\bdraw\\s*=\\s*(?=(?:async\\s*)?\\()/g,\n            \"p.draw = \"\n          );\n\n          const AsyncFunction =\n            Object.getPrototypeOf(async function(){}).constructor;\n\n          /*\n           * `with (p)` permite que createCanvas, ellipse, rect,\n           * background etc. continuem sendo escritos da forma habitual.\n           */\n          const runner = new AsyncFunction(\n            \"p\",\n            `\n              with (p) {\n                ${code}\n              }\n            `\n          );\n\n          runner(p);\n        });\n      } catch (error) {\n        cell.output = [{\n          __error: error\n        }];\n        render();\n      }\n    });\n  }\n\n  /*\n   * -------------------------\n   * Renderização dos outputs\n   * -------------------------\n   */\n\n  function renderOutput(cell) {\n    if (!cell.output.length) return \"\";\n\n    return cell.output.map(value => {\n      // elemento vivo (Inputs): só o lugar dele; o render encaixa o próprio elemento, sem cloná-lo\n      if (value && value.__live) return `\u003cdiv class=\"output-item omni-live\">\u003c/div>`;\n\n      if (value && value.__html !== undefined) {\n        return `\u003cdiv class=\"output-item\">${value.__html}\u003c/div>`;\n      }\n\n      if (value && value.__p5) {\n        return `\n          \u003cdiv class=\"output-item\">\n            \u003cdiv id=\"${escapeHtml(value.id)}\">\u003c/div>\n          \u003c/div>\n        `;\n      }\n\n      if (value && value.__error) {\n        const error = value.__error;\n        return `\n          \u003cdiv class=\"output-item\">\n            \u003cdiv class=\"error\">${escapeHtml(error.stack || error.message || error)}\u003c/div>\n          \u003c/div>\n        `;\n      }\n\n      return `\u003cdiv class=\"output-item\">${renderValue(value)}\u003c/div>`;\n    }).join(\"\");\n  }\n\n  /*\n   * O renderOutput acima é redefinido antes de cada renderização\n   * porque os outputs especiais (HTML/P5) precisam ser interpretados\n   * como elementos reais.\n   */\n\n  /*\n   * -------------------------\n   * Execução reativa\n   * -------------------------\n   */\n\n  /*\n   * Reexecuta o notebook inteiro sem mudar o foco nem a rolagem. É usada pelos Inputs\n   * (e, no Canvas Infinito, quando chega um dado pela entrada). Pedidos feitos durante\n   * uma execução esperam e rodam uma única vez no fim.\n   */\n  window.__omniRerun = async function () {\n    if (window.__omniRunning) { window.__omniPending = true; return; }\n    const first = cells.find(c => c.code.trim() !== \"\");\n    if (!first) return;\n    const sx = window.scrollX, sy = window.scrollY;\n    window.__omniRunning = true;\n    window.__omniNoFocus = true;\n    try { await executeFromCell(first.id); }\n    finally {\n      window.__omniNoFocus = false;\n      window.__omniRunning = false;\n      window.scrollTo(sx, sy);\n    }\n    if (window.__omniPending) { window.__omniPending = false; window.__omniRerun(); }\n  };\n\n  async function executeFromCell(targetId) {\n    // numera as execuções: os Inputs contam suas chamadas por execução\n    window.__omniRunSeq = (window.__omniRunSeq || 0) + 1;\n\n    const targetIndex = cells.findIndex(c => c.id === targetId);\n    if (targetIndex \u003c 0) return;\n\n    // Guarda a célula que iniciou a execução.\n    const target = cells[targetIndex];\n\n    // Primeiro destrói outputs/canvases anteriores.\n    cells.forEach(cell => {\n      cell.output = [];\n    });\n\n    const executableCells = cells.slice(0, cells.length - 1);\n\n    /*\n     * Estado compartilhado das células JavaScript.\n     */\n    const declaredNames = new Set();\n\n    executableCells\n      .filter(cell => cell.type === \"javascript\" || cell.type === \"typescript\")\n      .forEach(cell => {\n        extractDeclaredNames(cell.code)\n          .forEach(name => declaredNames.add(name));\n      });\n\n    const state = Object.create(null);\n\n    declaredNames.forEach(name => {\n      state[name] = undefined;\n    });\n\n    const scope = new Proxy(state, {\n      has(target, property) {\n        if (property === Symbol.unscopables) return false;\n        return property in target || property in globalThis;\n      },\n\n      get(target, property) {\n        if (property === Symbol.unscopables) return undefined;\n        if (property in target) return target[property];\n        return globalThis[property];\n      },\n\n      set(target, property, value) {\n        target[property] = value;\n        return true;\n      },\n\n      getOwnPropertyDescriptor(target, property) {\n        if (property in target) {\n          return {\n            configurable:true,\n            enumerable:true,\n            writable:true,\n            value:target[property]\n          };\n        }\n        return undefined;\n      }\n    });\n\n    /*\n     * Função que adiciona valores ao output da célula atualmente ativa.\n     */\n    function display(value) {\n      const cell = cells.find(c => c.id === activeCellId);\n      if (cell) cell.output.push(value);\n    }\n\n    // Renderiza uma string como HTML dentro do .output-item desta célula.\n    function displayhtml(html) {\n      const cell = cells.find(c => c.id === activeCellId);\n      if (cell) cell.output.push({ __html: String(html ?? \"\") });\n    }\n\n    /*\n     * Recalcula todas as células em sequência.\n     */\n    for (const cell of executableCells) {\n      activeCellId = cell.id;\n      window.__omniActiveCell = cell; // os Inputs põem a interface no output desta célula\n\n      if (!cell.code.trim()) continue;\n\n      try {\n        if (cell.type === \"markdown\") {\n          executeMarkdown(cell);\n          continue;\n        }\n\n        if (cell.type === \"html\") {\n          executeHtml(cell);\n          continue;\n        }\n\n        if (cell.type === \"css\") {\n          executeCss(cell);\n          continue;\n        }\n\n        if (cell.type === \"p5\") {\n          executeP5(cell);\n          continue;\n        }\n\n        let source = cell.code;\n\n        if (cell.type === \"typescript\") {\n          source = ts.transpileModule(source, {\n            compilerOptions: {\n              target: ts.ScriptTarget.ES2020,\n              module: ts.ModuleKind.None,\n              strict: false\n            }\n          }).outputText;\n        }\n\n        source = transformDeclarations(source);\n\n        /*\n         * Cada célula JS/TS entra no mesmo estado compartilhado.\n         */\n        const AsyncFunction =\n          Object.getPrototypeOf(async function(){}).constructor;\n\n        // Cada execução recebe funções vinculadas à própria célula.\n        // Assim, callbacks assíncronos não redirecionam o output para\n        // a célula que estiver ativa quando forem chamados.\n        const displayForCell = value => {\n          cell.output.push(value);\n        };\n\n        const displayhtmlForCell = html => {\n          cell.output.push({ __html: String(html ?? \"\") });\n        };\n\n        const runner = new AsyncFunction(\n          \"__state\",\n          \"display\",\n          \"displayhtml\",\n          \"__scope\",\n          `\n            with (__scope) {\n              ${source}\n            }\n          `\n        );\n\n        await runner(state, displayForCell, displayhtmlForCell, scope);\n\n      } catch (error) {\n        cell.output.push({\n          __error: error\n        });\n      }\n    }\n\n    render();\n    focusCell(target.id);\n  }\n\n  /*\n   * O render precisa ser capaz de criar os hosts de P5 antes de o\n   * requestAnimationFrame executá-lo.\n   */\n  let dragAutoScrollFrame = null;\n  let dragPointerY = null;\n\n  function updateDragAutoScroll(clientY) {\n    dragPointerY = clientY;\n    if (dragAutoScrollFrame !== null) return;\n    const edge = 80;\n    const maxSpeed = 22;\n    const tick = () => {\n      if (dragPointerY === null) { dragAutoScrollFrame = null; return; }\n      const y = dragPointerY;\n      const h = window.innerHeight;\n      let delta = 0;\n      if (y \u003c edge) delta = -Math.max(2, Math.round((edge-y)/edge*maxSpeed));\n      else if (y > h-edge) delta = Math.max(2, Math.round((y-(h-edge))/edge*maxSpeed));\n      if (delta) { window.scrollBy(0, delta); dragAutoScrollFrame = requestAnimationFrame(tick); }\n      else dragAutoScrollFrame = null;\n    };\n    dragAutoScrollFrame = requestAnimationFrame(tick);\n  }\n\n  function stopDragAutoScroll() {\n    dragPointerY = null;\n    if (dragAutoScrollFrame !== null) { cancelAnimationFrame(dragAutoScrollFrame); dragAutoScrollFrame = null; }\n  }\n\n  document.addEventListener(\"dragover\", event => {\n    if (draggedId !== null) updateDragAutoScroll(event.clientY);\n  });\n  document.addEventListener(\"dragend\", stopDragAutoScroll);\n  window.addEventListener(\"blur\", stopDragAutoScroll);\n\n  function render() {\n    refreshGlobalCss();\n    // se o foco estiver dentro de um Inputs (ex.: digitando um filtro), ele volta ao fim do render\n    const focoAtivo = document.activeElement;\n    const focoInput = focoAtivo && focoAtivo.closest && focoAtivo.closest(\".omni-live\") ? {\n      el: focoAtivo,\n      inicio: typeof focoAtivo.selectionStart === \"number\" ? focoAtivo.selectionStart : null,\n      fim: typeof focoAtivo.selectionEnd === \"number\" ? focoAtivo.selectionEnd : null\n    } : null;\n\n    root.innerHTML = \"\";\n\n    cells.forEach((cell, index) => {\n      const last = isLastCell(cell);\n\n      const article = document.createElement(\"article\");\n      article.className =\n        \"cell\" +\n        (last && cell.code.trim() === \"\" ? \" empty-cell\" : \"\") +\n        (!last ? \" code-cell\" : \"\");\n\n      article.dataset.id = cell.id;\n\n      const gutter = document.createElement(\"div\");\n      gutter.className = \"gutter\";\n      gutter.title = \"Arraste para mover • botão direito para mudar o tipo\";\n\n      gutter.addEventListener(\"contextmenu\", event => {\n        openContextMenu(event, cell);\n      });\n\n      const content = document.createElement(\"div\");\n      content.className = \"cell-content\";\n\n      const output = document.createElement(\"div\");\n      output.className = \"output\";\n      output.innerHTML = renderOutput(cell);\n      cell.output.forEach((value, i) => {\n        if (value && value.__live && output.children[i]) {\n          output.children[i].appendChild(value.__live);\n          requestAnimationFrame(() => value.__live.dispatchEvent(new CustomEvent(\"omni-mounted\")));\n        }\n      });\n\n      const codeRow = document.createElement(\"div\");\n      codeRow.className = \"code-row\";\n\n      if (cell.hidden) {\n        codeRow.classList.add(\"code-hidden\");\n      }\n\n      const codeControls = document.createElement(\"div\");\n      codeControls.className = \"code-controls\";\n\n      const typeLabel = document.createElement(\"div\");\n      typeLabel.className = \"cell-type\";\n      typeLabel.textContent =\n        cell.type === \"p5\" ? \"P5\" :\n        cell.type === \"typescript\" ? \"TS\" :\n        cell.type === \"javascript\" ? \"JS\" :\n        cell.type === \"markdown\" ? \"MD\" :\n        cell.type === \"css\" ? \"CSS\" : \"HTML\";\n      typeLabel.title = \"Clique com o botão direito para mudar o tipo\";\n      typeLabel.addEventListener(\"contextmenu\", event => {\n        openContextMenu(event, cell);\n      });\n\n      const toggleCode = document.createElement(\"button\");\n      toggleCode.type = \"button\";\n      toggleCode.className = \"code-toggle\";\n      toggleCode.title = cell.hidden ? \"Mostrar código\" : \"Esconder código\";\n      toggleCode.setAttribute(\"aria-label\", toggleCode.title);\n      toggleCode.textContent = cell.hidden ? \"›\" : \"‹\";\n      toggleCode.onclick = () => {\n        cell.hidden = !cell.hidden;\n        saveDocument();\n\n        // Não usamos render() aqui: no caso do P5, reconstruir o DOM\n        // destruiria o canvas que já está montado no bloco de output.\n        codeRow.classList.toggle(\"code-hidden\", cell.hidden);\n        toggleCode.title = cell.hidden ? \"Mostrar código\" : \"Esconder código\";\n        toggleCode.setAttribute(\"aria-label\", toggleCode.title);\n        toggleCode.textContent = cell.hidden ? \"›\" : \"‹\";\n\n        /*\n         * Quando o editor volta de display:none para display:block,\n         * o scrollHeight do textarea pode ainda refletir o estado oculto.\n         * Recalculamos depois que o navegador aplicar o novo layout.\n         *\n         * Não usamos render(): o canvas P5 e os demais outputs precisam\n         * permanecer exatamente onde estão.\n         */\n        if (!cell.hidden) {\n          requestAnimationFrame(() => {\n            updateHighlight();\n\n            // Um segundo frame garante que o layout já esteja estabilizado\n            // antes da leitura final de scrollHeight.\n            requestAnimationFrame(() => {\n              updateHighlight();\n            });\n          });\n        }\n      };\n\n      codeControls.append(typeLabel, toggleCode);\n\n      const codeEditor = document.createElement(\"div\");\n      codeEditor.className = \"code-editor\";\n\n      const highlighted = document.createElement(\"pre\");\n      const codeElement = document.createElement(\"code\");\n\n      codeElement.className =\n        \"language-\" + languageFor(cell.type);\n\n      highlighted.appendChild(codeElement);\n\n      const textarea = document.createElement(\"textarea\");\n      textarea.spellcheck = false;\n      textarea.autocomplete = \"off\";\n      textarea.setAttribute(\"aria-label\", \"Código\");\n      textarea.value = cell.code;\n\n      function updateHighlight() {\n        codeElement.innerHTML =\n          highlightCode(textarea.value, cell.type);\n\n        highlighted.scrollTop = textarea.scrollTop;\n        highlighted.scrollLeft = textarea.scrollLeft;\n\n        resizeTextarea(textarea);\n        highlighted.style.height = textarea.style.height;\n      }\n\n      textarea.addEventListener(\"input\", () => {\n        cell.code = textarea.value;\n        saveDocument();\n        updateHighlight();\n\n        if (isLastCell(cell) && cell.code.trim() !== \"\") {\n          const selectionStart = textarea.selectionStart;\n          const selectionEnd = textarea.selectionEnd;\n\n          cells.push(createCell(\"\", cell.type));\n          render();\n\n          requestAnimationFrame(() => {\n            const currentTextarea =\n              document.querySelector(\n                `[data-id=\"${cell.id}\"] textarea`\n              );\n\n            if (currentTextarea) {\n              currentTextarea.focus();\n              currentTextarea.selectionStart = selectionStart;\n              currentTextarea.selectionEnd = selectionEnd;\n            }\n          });\n        }\n      });\n\n      textarea.addEventListener(\"scroll\", () => {\n        highlighted.scrollTop = textarea.scrollTop;\n        highlighted.scrollLeft = textarea.scrollLeft;\n      });\n\n      textarea.addEventListener(\"keydown\", event => {\n        if (event.key === \"Tab\") {\n          event.preventDefault();\n\n          const start = textarea.selectionStart;\n          const end = textarea.selectionEnd;\n\n          textarea.value =\n            textarea.value.slice(0,start) +\n            \"  \" +\n            textarea.value.slice(end);\n\n          textarea.selectionStart =\n            textarea.selectionEnd = start + 2;\n\n          cell.code = textarea.value;\n          saveDocument();\n          updateHighlight();\n        }\n\n        if ((event.ctrlKey || event.metaKey) &&\n            event.key === \"Enter\") {\n          event.preventDefault();\n          executeFromCell(cell.id);\n        }\n      });\n\n      codeEditor.append(highlighted, textarea);\n\n      // O primeiro espaço do codeRow coincide com o gutter.\n      // Assim o label e o botão ficam horizontalmente alinhados\n      // com o controle de mover a célula.\n      codeRow.append(document.createElement(\"div\"), codeControls, codeEditor);\n\n      const tools = document.createElement(\"div\");\n      tools.className = \"cell-tools\";\n\n      const run = document.createElement(\"button\");\n      run.className = \"tool\";\n      run.title = \"Executar\";\n      run.textContent = \"▶\";\n\n      const remove = document.createElement(\"button\");\n      remove.className = \"tool\";\n      remove.title = \"Excluir célula\";\n      remove.textContent = \"×\";\n\n      run.onclick = () => executeFromCell(cell.id);\n\n      remove.onclick = () => {\n        if (isLastCell(cell)) return;\n\n        const i = cells.indexOf(cell);\n        cells.splice(i,1);\n\n        ensureTrailingEmptyCell();\n        saveDocument();\n        render();\n      };\n\n      tools.append(run, remove);\n\n      content.append(output, codeRow, tools);\n      article.append(gutter, content);\n      root.appendChild(article);\n\n      gutter.addEventListener(\"mousedown\", () => {\n        article.draggable = true;\n      });\n\n      article.addEventListener(\"dragstart\", event => {\n        if (last) {\n          event.preventDefault();\n          article.draggable = false;\n          return;\n        }\n\n        draggedId = cell.id;\n        updateDragAutoScroll(event.clientY);\n        article.classList.add(\"dragging\");\n\n        event.dataTransfer.effectAllowed = \"move\";\n        event.dataTransfer.setData(\"text/plain\", cell.id);\n      });\n\n      article.addEventListener(\"dragend\", () => {\n        stopDragAutoScroll();\n        article.draggable = false;\n        article.classList.remove(\"dragging\");\n\n        document.querySelectorAll(\".drag-over\")\n          .forEach(el => el.classList.remove(\"drag-over\"));\n\n        draggedId = null;\n      });\n\n      article.addEventListener(\"dragover\", event => {\n        if (!draggedId ||\n            draggedId === cell.id ||\n            last) return;\n\n        event.preventDefault();\n        event.dataTransfer.dropEffect = \"move\";\n        article.classList.add(\"drag-over\");\n      });\n\n      article.addEventListener(\"dragleave\", () => {\n        article.classList.remove(\"drag-over\");\n      });\n\n      article.addEventListener(\"drop\", event => {\n        event.preventDefault();\n        article.classList.remove(\"drag-over\");\n\n        if (!draggedId ||\n            draggedId === cell.id ||\n            last) return;\n\n        const from = cells.findIndex(c => c.id === draggedId);\n        const to = cells.findIndex(c => c.id === cell.id);\n\n        if (from \u003c 0 || to \u003c 0) return;\n\n        const [moved] = cells.splice(from,1);\n        const adjustedTo = from \u003c to ? to - 1 : to;\n\n        cells.splice(adjustedTo,0,moved);\n\n        saveDocument();\n        render();\n        focusCell(moved.id);\n      });\n\n      updateHighlight();\n    });\n\n    if (focoInput && focoInput.el.isConnected) {\n      focoInput.el.focus({ preventScroll: true });\n      if (focoInput.inicio !== null) {\n        try { focoInput.el.setSelectionRange(focoInput.inicio, focoInput.fim); } catch {}\n      }\n    }\n  }\n\n  /*\n   * ---------------------------------------------------------------\n   * Exportação / importação\n   * ---------------------------------------------------------------\n   */\n\n  function escapeScriptText(value) {\n    // Evita que uma tag de fechamento existente dentro do código encerre\n    // prematuramente a tag \u003cscript> exportada.\n    return String(value).replace(/\u003c\\x2Fscript/gi, '\u003c\\\\/script');\n  }\n\n  function escapeTemplateText(value) {\n    return String(value).replace(/\u003c\\/template/gi, '\u003c\\\\/template');\n  }\n\n  function escapeCommentText(value) {\n    return String(value).replace(/-->/g, '--\\\\>');\n  }\n\n  function getExportCells() {\n    return cells\n      .filter(cell => !isLastCell(cell) || cell.code.trim() !== \"\")\n      .map(cell => ({\n        id: cell.id,\n        code: cell.code,\n        type: cell.type,\n        hidden: !!cell.hidden\n      }));\n  }\n\n  function buildStandaloneCellsDocument(exportedCells) {\n    const blocks = exportedCells.map((cell, index) => {\n      const meta = `\u003c!-- VANILLA-NOTEBOOK-CELL\\nid: ${escapeCommentText(cell.id)}\\ntype: ${escapeCommentText(cell.type)}\\nhidden: ${cell.hidden ? \"true\" : \"false\"}\\nindex: ${index}\\n-->`;\n\n      if (cell.type === \"javascript\") {\n        return `${meta}\\n\u003cscript data-notebook-cell data-cell-id=\"${escapeAttr(cell.id)}\" data-cell-type=\"javascript\" data-cell-hidden=\"${cell.hidden ? \"true\" : \"false\"}\">${escapeScriptText(cell.code)}\\n\u003c\\/script>\\n\u003c!-- VANILLA-NOTEBOOK-CELL-END -->`;\n      }\n\n      if (cell.type === \"p5\") {\n        return `${meta}\\n\u003cscript data-notebook-cell data-cell-id=\"${escapeAttr(cell.id)}\" data-cell-type=\"p5\" data-cell-hidden=\"${cell.hidden ? \"true\" : \"false\"}\">${escapeScriptText(cell.code)}\\n\u003c\\/script>\\n\u003c!-- VANILLA-NOTEBOOK-CELL-END -->`;\n      }\n\n      if (cell.type === \"typescript\") {\n        return `${meta}\\n\u003cscript type=\"typescript\" data-notebook-cell data-cell-id=\"${escapeAttr(cell.id)}\" data-cell-type=\"typescript\" data-cell-hidden=\"${cell.hidden ? \"true\" : \"false\"}\">${escapeScriptText(cell.code)}\\n\u003c\\/script>\\n\u003c!-- VANILLA-NOTEBOOK-CELL-END -->`;\n      }\n\n      if (cell.type === \"markdown\") {\n        return `${meta}\\n\u003cscript type=\"text/markdown\" data-notebook-cell data-cell-id=\"${escapeAttr(cell.id)}\" data-cell-type=\"markdown\" data-cell-hidden=\"${cell.hidden ? \"true\" : \"false\"}\">${escapeScriptText(cell.code)}\\n\u003c\\/script>\\n\u003c!-- VANILLA-NOTEBOOK-CELL-END -->`;\n      }\n\n      if (cell.type === \"css\") {\n        return `${meta}\\n\u003cstyle data-notebook-cell data-cell-id=\"${escapeAttr(cell.id)}\" data-cell-type=\"css\" data-cell-hidden=\"${cell.hidden ? \"true\" : \"false\"}\">${escapeStyleText(cell.code)}\u003c\\/style>\\n\u003c!-- VANILLA-NOTEBOOK-CELL-END -->`;\n      }\n\n      // HTML não é executado diretamente: fica em \u003ctemplate>,\n      // permitindo ao runtime convertê-lo em output.\n      return `${meta}\\n\u003ctemplate data-notebook-cell data-cell-id=\"${escapeAttr(cell.id)}\" data-cell-type=\"html\" data-cell-hidden=\"${cell.hidden ? \"true\" : \"false\"}\">${escapeTemplateText(cell.code)}\u003c/template>\\n\u003c!-- VANILLA-NOTEBOOK-CELL-END -->`;\n    }).join(\"\\n\\n\");\n\n    return `\u003c!doctype html>\n\u003chtml lang=\"pt-BR\">\n\u003chead>\n\u003cmeta charset=\"utf-8\">\n\u003cmeta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n\u003ctitle>Notebook exportado\u003c/title>\n\u003cstyle>\n  body{margin:0;padding:40px 24px 100px;font:15px/1.5 system-ui,sans-serif;color:#242424;background:#fff}\n  #notebook{width:min(900px,100%);margin:auto}\n  .cell{margin:0 0 22px}\n  .cell-header{display:flex;gap:8px;align-items:center;color:#888;font:11px ui-monospace,monospace;margin-bottom:5px}\n  .cell-code{margin:0;padding:12px;background:#f7f7f5;border-radius:6px;white-space:pre-wrap;overflow:auto;font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}\n  .cell-code.hidden{display:none}\n  .output{margin-top:7px;padding:8px 12px;border-left:2px solid #ececec;overflow:auto}\n  .output pre{white-space:pre-wrap;font:13px/1.5 ui-monospace,monospace}\n  .error{color:#b42318;white-space:pre-wrap;font:13px/1.5 ui-monospace,monospace}\n  .p5-host{min-height:1px}\n\u003c/style>\n\u003cscript src=\"https://cdn.jsdelivr.net/npm/marked/marked.min.js\">\u003c\\/script>\n\u003cscript src=\"https://cdn.jsdelivr.net/npm/typescript@5.9.2/lib/typescript.min.js\">\u003c\\/script>\n\u003cscript src=\"https://cdn.jsdelivr.net/npm/p5@1.11.10/lib/p5.min.js\">\u003c\\/script>\n\u003cstyle>\n:root{\n  --bg:#fff;--fg:#242424;--code:#f7f7f5;\n  --muted:#888;--line:#ececec;--hover:#f3f3f3;--accent:#4b72d8;--error:#b42318\n}\nbody{background:var(--bg);color:var(--fg)}\n.cell-code{background:var(--code)}\n.cell-header{color:var(--muted)}\n.output{border-left-color:var(--line)}\n.error{color:var(--error)}\n\u003c/style>\n\u003clink id=\"highlight-theme-export\" rel=\"stylesheet\" href=\"https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.12.0/styles/github.min.css\">\n\u003cscript>\n(function(){\nconst CDN=\"https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.12.0/styles/\";\nconst aliases={\n  \"light\":\"github\",\"github\":\"github\",\"github dark\":\"github-dark\",\"github-dark\":\"github-dark\",\n  \"dracula\":\"dracula\",\"nord\":\"nord\",\"monokai\":\"monokai\",\"one dark\":\"atom-one-dark\",\"one-dark\":\"atom-one-dark\",\n  \"solarized dark\":\"solarized-dark\",\"solarized-dark\":\"solarized-dark\",\n  \"solarized light\":\"solarized-light\",\"solarized-light\":\"solarized-light\",\n  \"gruvbox dark\":\"base16/gruvbox-dark-medium\",\"gruvbox-dark\":\"base16/gruvbox-dark-medium\",\n  \"gruvbox light\":\"base16/gruvbox-light-medium\",\"gruvbox-light\":\"base16/gruvbox-light-medium\"\n};\nfunction norm(v){return String(v||\"\").trim().replace(/\\.css$/i,\"\").replace(/\\s+/g,\" \").toLowerCase()}\nfunction resolve(v){\n  if(!v||norm(v)===\"auto\")return matchMedia(\"(prefers-color-scheme:dark)\").matches?\"github-dark\":\"github\";\n  return aliases[norm(v)]||String(v).trim().replace(/^styles\\//i,\"\").replace(/\\.css$/i,\"\").replace(/^\\/+|\\/+$/g,\"\");\n}\nfunction rgb(v){\n  const m=String(v||\"\").match(/^rgba?\\(([\\d.]+),\\s*([\\d.]+),\\s*([\\d.]+)/);return m?{r:+m[1],g:+m[2],b:+m[3]}:null\n}\nfunction hex(v){const c=n=>Math.max(0,Math.min(255,Math.round(n))).toString(16).padStart(2,\"0\");return\"#\"+c(v.r)+c(v.g)+c(v.b)}\nfunction mix(a,b,p){const x=rgb(a),y=rgb(b);return x&&y?hex({r:x.r+(y.r-x.r)*p,g:x.g+(y.g-x.g)*p,b:x.b+(y.b-x.b)*p}):a}\nfunction sync(){\n  const host=document.createElement(\"div\");\n  host.style.cssText=\"position:fixed;left:-10000px;top:-10000px;opacity:0\";\n  host.innerHTML='\u003cpre class=\"hljs\">\u003ccode class=\"hljs\">\u003cspan class=\"hljs-comment\">c\u003c/span>\u003cspan class=\"hljs-keyword\">k\u003c/span>\u003cspan class=\"hljs-string\">s\u003c/span>\u003cspan class=\"hljs-deletion\">d\u003c/span>\u003c/code>\u003c/pre>';\n  document.body.appendChild(host);\n  const q=s=>host.querySelector(s);\n  const c=e=>e?getComputedStyle(e).color:null;\n  const bg=getComputedStyle(q(\"code\")).backgroundColor;\n  const fg=c(q(\"code\"))||\"rgb(36,36,36)\";\n  const b=rgb(bg)||{r:255,g:255,b:255}, f=rgb(fg)||{r:36,g:36,b:36};\n  const bhex=hex(b), fhex=hex(f);\n  const muted=c(q(\".hljs-comment\"))||fg, accent=c(q(\".hljs-keyword\"))||fg, error=c(q(\".hljs-deletion\"))||fg;\n  document.documentElement.style.setProperty(\"--bg\",bhex);\n  document.documentElement.style.setProperty(\"--fg\",fhex);\n  document.documentElement.style.setProperty(\"--code\",bhex);\n  document.documentElement.style.setProperty(\"--muted\",rgb(muted)?hex(rgb(muted)):mix(fhex,bhex,.55));\n  document.documentElement.style.setProperty(\"--line\",mix(fhex,bhex,.16));\n  document.documentElement.style.setProperty(\"--hover\",mix(fhex,bhex,.07));\n  document.documentElement.style.setProperty(\"--accent\",rgb(accent)?hex(rgb(accent)):fhex);\n  document.documentElement.style.setProperty(\"--error\",rgb(error)?hex(rgb(error)):\"#b42318\");\n  document.body.removeChild(host);\n}\nconst link=document.getElementById(\"highlight-theme-export\");\nconst theme=new URLSearchParams(location.search).get(\"temptheme\")||\"auto\";\nlink.href=CDN+resolve(theme)+\".min.css\";\nlink.addEventListener(\"load\",sync,{once:true});\ndocument.addEventListener(\"DOMContentLoaded\",sync,{once:true});\n})();\n\u003c\\/script>\n\u003c/head>\n\u003cbody>\n\u003cscript>\n// display() existe antes das células exportadas para que scripts JavaScript\n// possam ser executados normalmente pelo navegador.\nwindow.display = value => console.log(value);\nwindow.displayhtml = html => console.log(String(html ?? \"\"));\n\u003c\\/script>\n\u003cdiv id=\"notebook\">\n${blocks}\n\u003c/div>\n\u003cscript>\n(() => {\n  \"use strict\";\n\n  const root = document.querySelector(\"#notebook\");\n  const state = Object.create(null);\n  const scope = new Proxy(state, {\n    has(target, property){\n      if(property === Symbol.unscopables) return false;\n      return property in target || property in globalThis;\n    },\n    get(target, property){\n      if(property === Symbol.unscopables) return undefined;\n      return property in target ? target[property] : globalThis[property];\n    },\n    set(target, property, value){target[property] = value; return true;}\n  });\n\n  // No documento exportado, as funções de display usam o console.\n  window.display = value => console.log(value);\n  window.displayhtml = html => console.log(String(html ?? \"\"));\nwindow.displayhtml = html => console.log(String(html ?? \"\"));\n\n  function transformDeclarations(code){\n    return code.replace(/\\\\b(let|const|var)\\\\s+([A-Za-z_$][\\\\w$]*)/g, \"__state.$2\");\n  }\n\n  function extractNames(code){\n    const names = new Set();\n    const re = /\\\\b(?:let|const|var)\\\\s+([^;]+)/g;\n    let m;\n    while((m = re.exec(code))){\n      const first = m[1].split(/\\\\b(?:for|if|while|switch|catch)\\\\b/)[0];\n      first.split(\",\").forEach(part => {\n        const name = part.split(\"=\")[0].trim();\n        if(/^[A-Za-z_$][\\\\w$]*$/.test(name)) names.add(name);\n      });\n    }\n    return [...names];\n  }\n\n  const nodes = [...document.querySelectorAll(\"[data-notebook-cell]\")];\n  const cells = nodes.map((node, index) => {\n    const comment = (() => {\n      let n = node.previousSibling;\n      while(n && n.nodeType !== Node.COMMENT) n = n.previousSibling;\n      return n ? n.data : \"\";\n    })();\n    const type = (comment.match(/\\btype:\\s*([^\\n]+)/i) || [, node.dataset.cellType || \"javascript\"])[1].trim();\n    const hidden = ((comment.match(/\\bhidden:\\s*(true|false)/i) || [,\"false\"])[1] === \"true\");\n    return {node, type, hidden, index};\n  });\n\n  cells.forEach(cell => {\n    if(cell.type === \"javascript\" || cell.type === \"typescript\") {\n      const code = cell.node.textContent;\n      extractNames(cell.type === \"typescript\" && window.ts ? ts.transpileModule(code, {compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.None,strict:false}}).outputText : code)\n        .forEach(name => state[name] = undefined);\n    }\n  });\n\n  function makeCellShell(cell, codeText){\n    const section = document.createElement(\"section\");\n    section.className = \"cell\";\n    const header = document.createElement(\"div\");\n    header.className = \"cell-header\";\n    header.textContent = String(cell.index + 1).padStart(2,\"0\") + \" · \" + cell.type + (cell.hidden ? \" · escondido\" : \"\");\n    const code = document.createElement(\"pre\");\n    code.className = \"cell-code\" + (cell.hidden ? \" hidden\" : \"\");\n    code.textContent = codeText;\n    const output = document.createElement(\"div\");\n    output.className = \"output\";\n    section.append(header, code, output);\n    root.appendChild(section);\n    return output;\n  }\n\n  async function runCell(cell){\n    const codeText = cell.node.textContent;\n    const output = makeCellShell(cell, codeText);\n    if(!codeText.trim()) return;\n\n    try {\n      if(cell.type === \"markdown\"){\n        output.innerHTML = marked.parse(codeText);\n        return;\n      }\n\n      if(cell.type === \"html\"){\n        output.appendChild(cell.node.content.cloneNode(true));\n        return;\n      }\n\n      if(cell.type === \"css\"){\n        const style = document.createElement(\"style\");\n        style.textContent = codeText;\n        output.appendChild(style);\n        return;\n      }\n\n      if(cell.type === \"p5\"){\n        const host = document.createElement(\"div\");\n        host.className = \"p5-host\";\n        output.appendChild(host);\n        new p5(p => {\n          const originalCreateCanvas = p.createCanvas.bind(p);\n          p.createCanvas = (...args) => {\n            const canvas = originalCreateCanvas(...args);\n            try { canvas.parent(host); } catch {}\n            return canvas;\n          };\n          const source = codeText\n            .replace(/\\\\bwindowWidth\\\\b/g, String(Math.max(1, host.clientWidth || root.clientWidth || 1)))\n            .replace(/\\\\bwindowHeight\\\\b/g, \"550\");\n          const AsyncFunction = Object.getPrototypeOf(async function(){}).constructor;\n          const runner = new AsyncFunction(\"p\", \"with (p) { \" + source + \" }\");\n          runner(p);\n        });\n        return;\n      }\n\n      let source = codeText;\n      if(cell.type === \"typescript\"){\n        source = ts.transpileModule(source, {\n          compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.None,strict:false}\n        }).outputText;\n      }\n      source = transformDeclarations(source);\n      const AsyncFunction = Object.getPrototypeOf(async function(){}).constructor;\n      const runner = new AsyncFunction(\"__state\",\"display\",\"__scope\", \"with (__scope) { \" + source + \" }\");\n      await runner(state, window.display, scope);\n    } catch(error){\n      const div = document.createElement(\"div\");\n      div.className = \"error\";\n      div.textContent = error.stack || error.message || String(error);\n      output.appendChild(div);\n      console.error(error);\n    }\n  }\n\n  (async () => {\n    for(const cell of cells) await runCell(cell);\n  })();\n})();\n\u003c\\/script>\n\u003c/body>\n\u003c/html>`;\n  }\n\n  function escapeStyleText(value) {\n    return String(value).replace(/\u003c\\/style/gi, \"\u003c\\\\/style\");\n  }\n\n  function escapeAttr(value) {\n    return String(value)\n      .replace(/&/g, \"&amp;\")\n      .replace(/\"/g, \"&quot;\")\n      .replace(/\u003c/g, \"&lt;\")\n      .replace(/>/g, \"&gt;\");\n  }\n\n  function buildNotebookDocument(exportedCells) {\n    const json = JSON.stringify({\n      nextId,\n      cells: exportedCells\n    })\n      .replace(/&/g, \"\\\\u0026\")\n      .replace(/\u003c/g, \"\\\\u003c\")\n      .replace(/>/g, \"\\\\u003e\")\n      .replace(/\\u2028/g, \"\\\\u2028\")\n      .replace(/\\u2029/g, \"\\\\u2029\");\n\n    const bootstrap = `\u003cscript type=\"application/json\" id=\"notebook-bootstrap\">${json}\u003c\\/script>\\n`;\n    const html = document.documentElement.outerHTML;\n    const marker = \"\u003cscript>\\n(() => {\";\n    return html.includes(marker)\n      ? html.replace(marker, bootstrap + marker)\n      : html.replace(\"\u003c/body>\", bootstrap + \"\u003c/body>\");\n  }\n\n  function downloadText(filename, content){\n    const blob = new Blob([content], {type:\"text/html;charset=utf-8\"});\n    const url = URL.createObjectURL(blob);\n    const link = document.createElement(\"a\");\n    link.href = url;\n    link.download = filename;\n    document.body.appendChild(link);\n    link.click();\n    link.remove();\n    setTimeout(() => URL.revokeObjectURL(url), 1000);\n  }\n\n  async function saveTextFile(suggestedName, content){\n    // File System Access API: lets the user choose the filename and location.\n    // It is intentionally attempted only from a direct user gesture\n    // (Ctrl+S / Ctrl+Shift+S).\n    if(typeof window.showSaveFilePicker === \"function\"){\n      try{\n        const handle = await window.showSaveFilePicker({\n          suggestedName,\n          types: [{\n            description: \"Documento HTML\",\n            accept: {\"text/html\": [\".html\", \".htm\"]}\n          }]\n        });\n\n        const writable = await handle.createWritable();\n        await writable.write(content);\n        await writable.close();\n        return true;\n      }catch(error){\n        // Canceling the native dialog should do nothing.\n        if(error && error.name === \"AbortError\") return false;\n        console.warn(\"O seletor nativo de salvamento não pôde ser usado; usando download.\", error);\n      }\n    }\n\n    // Fallback for browsers that do not expose showSaveFilePicker().\n    // The browser's normal download mechanism is still used.\n    downloadText(suggestedName, content);\n    return true;\n  }\n\n  async function exportCells(){\n    await saveTextFile(\n      \"documento-exportado.html\",\n      buildStandaloneCellsDocument(getExportCells())\n    );\n  }\n\n  async function exportNotebook(){\n    await saveTextFile(\n      \"notebook.html\",\n      buildNotebookDocument(getExportCells())\n    );\n  }\n\n  function parseLocalNotebookDocument(html){\n    // First try the standalone cell format.\n    let imported = parseExportedDocument(html);\n    if(imported.length) return imported;\n\n    // Then try the complete notebook export, whose cell data lives in a\n    // JSON bootstrap block so arbitrary HTML/JS cannot break the document.\n    const parsed = new DOMParser().parseFromString(html, \"text/html\");\n    const bootstrap = parsed.getElementById(\"notebook-bootstrap\");\n\n    if(bootstrap){\n      try{\n        const data = JSON.parse(bootstrap.textContent || \"\");\n        if(data && Array.isArray(data.cells)){\n          return data.cells.map((savedCell, index) => ({\n            id: savedCell.id || \"cell-imported-\" + (index + 1),\n            code: typeof savedCell.code === \"string\" ? savedCell.code : \"\",\n            type: savedCell.type || \"javascript\",\n            hidden: !!savedCell.hidden,\n            output: []\n          }));\n        }\n      }catch(error){\n        console.error(\"Não foi possível interpretar o notebook HTML importado:\", error);\n      }\n    }\n\n    return [];\n  }\n\n  async function loadLocalDocument(file){\n    try{\n      const html = await file.text();\n      const imported = parseLocalNotebookDocument(html);\n      if(!imported.length){\n        throw new Error(\"Nenhuma célula de notebook foi encontrada no arquivo.\");\n      }\n\n      cells.length = 0;\n      imported.forEach(cell => cells.push(cell));\n\n      nextId = Math.max(\n        1,\n        ...cells.map(cell => {\n          const match = String(cell.id).match(/(\\\\d+)$/);\n          return match ? Number(match[1]) + 1 : 1;\n        })\n      );\n\n      ensureTrailingEmptyCell();\n      saveDocument();\n      render();\n\n      const firstCodeCell = cells.find(cell => cell.code.trim() !== \"\");\n      if(firstCodeCell) await executeFromCell(firstCodeCell.id);\n    }catch(error){\n      console.error(\"Não foi possível importar o notebook:\", error);\n      alert(\"Não foi possível importar este arquivo como notebook HTML.\");\n    }\n  }\n\n  function parseExportedDocument(html){\n    const parsed = new DOMParser().parseFromString(html, \"text/html\");\n    const result = [];\n    const nodes = [...parsed.querySelectorAll(\"[data-notebook-cell]\")];\n\n    nodes.forEach((node, index) => {\n      // O comentário de metadados pode estar separado do nó por nós de texto.\n      // Procuramos explicitamente o comentário VANILLA-NOTEBOOK-CELL mais próximo.\n      let commentNode = node.previousSibling;\n      while(commentNode && commentNode.nodeType !== 8) commentNode = commentNode.previousSibling;\n      const comment = commentNode ? commentNode.data : \"\";\n      const typeMatch = comment.match(/\\btype:\\s*([^\\r\\n]+)/i);\n      const hiddenMatch = comment.match(/\\bhidden:\\s*(true|false)/i);\n      const idMatch = comment.match(/\\bid:\\s*([^\\r\\n]+)/i);\n      const type = typeMatch ? typeMatch[1].trim() : (node.dataset.cellType || \"javascript\");\n      const hiddenFromComment = hiddenMatch ? hiddenMatch[1].toLowerCase() === \"true\" : null;\n      const hidden = hiddenFromComment !== null\n        ? hiddenFromComment\n        : String(node.dataset.cellHidden || \"\").toLowerCase() === \"true\";\n      const id = idMatch ? idMatch[1].trim() : (node.dataset.cellId || \"cell-imported-\" + (index + 1));\n      let code = node.textContent;\n      if(type === \"html\" && node instanceof HTMLTemplateElement) code = node.innerHTML;\n      result.push({id, code, type, hidden, output: []});\n    });\n\n    return result;\n  }\n\n  async function loadExternalDocument(url){\n    try {\n      const response = await fetch(url, {cache:\"no-store\"});\n      if(!response.ok) throw new Error(\"HTTP \" + response.status);\n      const html = await response.text();\n      const imported = parseExportedDocument(html);\n      if(!imported.length) throw new Error(\"Nenhuma célula exportada foi encontrada.\");\n\n      cells.length = 0;\n      imported.forEach(cell => cells.push(cell));\n      nextId = Math.max(\n        1,\n        ...cells.map(cell => {\n          const match = String(cell.id).match(/(\\d+)$/);\n          return match ? Number(match[1]) + 1 : 1;\n        })\n      );\n      ensureTrailingEmptyCell();\n      saveDocument();\n      render();\n\n      const firstCodeCell = cells.find(cell => cell.code.trim() !== \"\");\n      if(firstCodeCell) await executeFromCell(firstCodeCell.id);\n    } catch(error){\n      console.error(\"Não foi possível carregar o notebook pela URL:\", error);\n    }\n  }\n\n  function loadEmbeddedNotebook(){\n    let data = window.__EXPORTED_NOTEBOOK__;\n    if(!data){\n      const bootstrap = document.getElementById(\"notebook-bootstrap\");\n      if(bootstrap){\n        try { data = JSON.parse(bootstrap.textContent || \"\"); }\n        catch(error){\n          console.error(\"Não foi possível ler os dados embutidos do notebook:\", error);\n          return false;\n        }\n      }\n    }\n    if(!data || !Array.isArray(data.cells)) return false;\n\n    cells.length = 0;\n    data.cells.forEach(savedCell => cells.push({\n      id: savedCell.id || \"cell-\" + nextId++,\n      code: typeof savedCell.code === \"string\" ? savedCell.code : \"\",\n      type: savedCell.type || \"javascript\",\n      hidden: !!savedCell.hidden,\n      output: []\n    }));\n    nextId = Math.max(Number(data.nextId) || 1, ...cells.map(cell => {\n      const match = String(cell.id).match(/(\\d+)$/);\n      return match ? Number(match[1]) + 1 : 1;\n    }));\n    ensureTrailingEmptyCell();\n    return true;\n  }\n\n  const localImportInput = document.getElementById(\"local-notebook-import\");\n\n  localImportInput.addEventListener(\"change\", async event => {\n    const file = event.target.files && event.target.files[0];\n    // Reset the value so choosing the same file twice still fires change.\n    event.target.value = \"\";\n    if(file) await loadLocalDocument(file);\n  });\n\n  document.addEventListener(\"keydown\", event => {\n    if(!(event.ctrlKey || event.metaKey)) return;\n\n    const key = event.key.toLowerCase();\n\n    if(!event.shiftKey && key === \"i\"){\n      event.preventDefault();\n      localImportInput.click();\n      return;\n    }\n\n    if(event.shiftKey && key === \"s\"){\n      event.preventDefault();\n      exportNotebook();\n      return;\n    }\n\n    if(!event.shiftKey && key === \"s\"){\n      event.preventDefault();\n      exportCells();\n      return;\n    }\n\n    // Ctrl+N não é interceptado pelo notebook.\n  });\n\n  /*\n   * Primeiro desenho. A prioridade de inicialização é:\n   * 1. notebook embutido (Ctrl+Shift+S);\n   * 2. documento remoto (?load= ou ?url=);\n   * 3. localStorage.\n   */\n  const embeddedNotebook = loadEmbeddedNotebook();\n  const query = new URLSearchParams(window.location.search);\n  const externalLoadUrl = query.get(\"load\") || query.get(\"url\");\n\n  render();\n\n  if (embeddedNotebook) {\n    const firstCodeCell = cells.find(cell => cell.code.trim() !== \"\");\n    if (firstCodeCell) executeFromCell(firstCodeCell.id);\n  } else if (externalLoadUrl) {\n    loadExternalDocument(externalLoadUrl);\n  } else if (restoredFromStorage) {\n    const firstCodeCell = cells.find(cell => cell.code.trim() !== \"\");\n    if (firstCodeCell) executeFromCell(firstCodeCell.id);\n  }\n\n})();\n\u003c/script>\n\u003c/body>\n\u003c/html>\n";
-
-  function key(t) { return String(t == null ? "" : t).trim().toLowerCase(); }
-
-  // ---------------------------------------------------------------- temas
-  // nomes do Canvas Infinito → arquivos de estilo do Highlight.js 11 (alguns só existem em base16/)
-  var HLJS_THEME = {
-    "auto": "auto", "light": "github", "dark": "github-dark",
-    "dracula": "base16/dracula", "nord": "nord",
-    "solarized-dark": "base16/solarized-dark", "solarized-light": "base16/solarized-light",
-    "monokai": "monokai", "one-dark": "atom-one-dark",
-    "gruvbox-dark": "base16/gruvbox-dark-medium", "github-dark": "github-dark",
-    "xcode": "xcode", "tomorrow-night-blue": "tomorrow-night-blue",
-    "tokyo-night-dark": "tokyo-night-dark", "tokyo-night-light": "tokyo-night-light",
-    "shades-of-purple": "shades-of-purple", "rose-pine": "rose-pine",
-    "rose-pine-moon": "rose-pine-moon", "rose-pine-dawn": "rose-pine-dawn",
-    "night-owl": "night-owl"
-  };
-
-  function currentCanvasTheme() {
-    return document.documentElement.getAttribute("data-theme") || "auto";
-  }
-  function hljsThemeFor(name) { return HLJS_THEME[name] || "auto"; }
-
-  // as cores da interface do notebook vêm do tema do canvas; as cores dos tokens de código
-  // continuam vindo do tema equivalente do Highlight.js
-  function canvasThemeCss() {
-    var cs = getComputedStyle(document.documentElement);
-    var v = function (n) { return cs.getPropertyValue("--" + n).trim(); };
-    var c = {
-      bg: v("win-bg"), text: v("text"), muted: v("muted"),
-      line: v("win-border"), hover: v("win-header"), accent: v("accent")
-    };
-    var decl = function (name, val) { return val ? name + ":" + val + " !important;" : ""; };
-    return ":root{" +
-      decl("--theme-bg", c.bg) + decl("--theme-code", c.bg) + decl("--theme-text", c.text) +
-      decl("--theme-muted", c.muted) + decl("--theme-line", c.line) +
-      decl("--theme-hover", c.hover) + decl("--theme-accent", c.accent) +
-      decl("--text", c.text) + decl("--muted", c.muted) + decl("--line", c.line) +
-      decl("--hover", c.hover) + decl("--code", c.bg) + decl("--accent", c.accent) +
-      "}" +
-      (c.bg ? "body{background:" + c.bg + " !important;}" : "");
-  }
-
-  // ---------------------------------------------------------------- montagem do documento
-  var notebookSourceCache = null;
-
-  function patchOnce(src, find, replacement) {
-    var i = src.indexOf(find);
-    if (i < 0) { console.warn("omninotebook: trecho não encontrado no notebook: " + find); return src; }
-    return src.slice(0, i) + replacement + src.slice(i + find.length);
-  }
-
-  // pequenas adaptações no código do notebook, feitas em tempo de execução (assim a string
-  // OMNINOTEBOOK_SOURCE continua idêntica ao arquivo original e pode ser trocada por versões novas)
-  function buildNotebookSrcdoc() {
-    if (notebookSourceCache) return notebookSourceCache;
-    var s = OMNINOTEBOOK_SOURCE;
-
-    // 1. parâmetros de URL (?temptheme / ?load) vindos do canvas, já que um srcdoc não tem query
-    s = s.split("window.location.search").join("(window.__OMNI_SEARCH__ ?? window.location.search)");
-
-    // 2. um localStorage por janela, para vários notebooks não sobrescreverem uns aos outros
-    s = patchOnce(s, 'const STORAGE_KEY = "vanilla-notebook-document-v1";',
-      'const STORAGE_KEY = window.__OMNI_STORAGE_KEY__ || "vanilla-notebook-document-v1";');
-
-    // 3. expõe a troca de tema para o canvas acompanhar setTheme()/setTempTheme()
-    s = patchOnce(s, "function applyTheme(requested){",
-      "window.__omniApplyTheme = applyTheme;\n  function applyTheme(requested){");
-
-    // 4. expõe o estado das células (é onde `$_DATAOUT = ...` fica guardado)
-    s = patchOnce(s, "const state = Object.create(null);",
-      "const state = Object.create(null); window.__omniState = state;");
-
-    // 5. avisa o canvas ao fim de cada execução (para enviar $_DATAOUT pela saída de dados)
-    s = patchOnce(s, "    render();\n    focusCell(target.id);",
-      "    render();\n    if (typeof window.__omniAfterRun === \"function\") window.__omniAfterRun();\n    focusCell(target.id);");
-
-    // (reexecução sem roubar o foco, Inputs e elementos vivos no output já vêm no próprio
-    //  notebook original: window.__omniRerun, window.__omniActiveCell, {__live: elemento})
-
-    // 6. script de partida: lê a configuração que o canvas deixou no próprio <iframe> e se remove
-    //    do DOM (para não ir junto quando o notebook for exportado com Ctrl+Shift+S)
-    var boot =
-      "<script>(function(){\n" +
-      "  var fe = null; try { fe = window.frameElement; } catch(e){}\n" +
-      "  var cfg = (fe && fe.__omniConfig) || {};\n" +
-      "  window.__OMNI_SEARCH__ = cfg.search || '';\n" +
-      "  window.__OMNI_STORAGE_KEY__ = cfg.storageKey || '';\n" +
-      "  window.__omniAfterRun = cfg.afterRun;\n" +
-      "  window.$_DATA = cfg.data;\n" +
-      "  window.$_DATAORIGIN = cfg.origin;\n" +
-      "  window.$_DATAOUT = undefined;\n" +
-      "  if (cfg.themeCss){\n" +
-      "    try {\n" +
-      "      var sheet = new CSSStyleSheet(); sheet.replaceSync(cfg.themeCss);\n" +
-      "      document.adoptedStyleSheets = [sheet]; window.__omniThemeSheet = sheet;\n" +
-      "    } catch(e){}\n" +
-      "  }\n" +
-      "  if (document.currentScript) document.currentScript.remove();\n" +
-      "})();<\/script>";
-    s = patchOnce(s, "<head>", "<head>\n" + boot);
-
-    notebookSourceCache = s;
-    return s;
-  }
-
-  // ---------------------------------------------------------------- janelas de notebook
-  var notebooks = []; // registros das janelas abertas
-
-  function syncNotebookTheme(rec, force) {
-    var w, d;
-    try { w = rec.iframe.contentWindow; d = rec.iframe.contentDocument; } catch (e) { return; }
-    if (!w || !d) return;
-    var css = canvasThemeCss();
-    rec.iframe.__omniConfig.themeCss = css;
-    if (w.__omniThemeSheet) {
-      w.__omniThemeSheet.replaceSync(css);
-    } else if (d.head) {
-      // navegadores sem folhas construíveis: usa um <style> comum
-      var st = d.getElementById("omni-canvas-theme");
-      if (!st) { st = d.createElement("style"); st.id = "omni-canvas-theme"; d.head.appendChild(st); }
-      st.textContent = css;
-    }
-    var hl = hljsThemeFor(currentCanvasTheme());
-    if ((force || hl !== rec.hl) && typeof w.__omniApplyTheme === "function") {
-      rec.hl = hl;
-      w.__omniApplyTheme(hl);
-    }
-  }
-
-  function syncAllNotebooks(force) {
-    notebooks = notebooks.filter(function (r) { return r.iframe.isConnected; });
-    notebooks.forEach(function (r) { syncNotebookTheme(r, force); });
-  }
-
-  // setTheme()/setTempTheme() mudam o atributo data-theme e as variáveis CSS do <html>
-  new MutationObserver(function () { syncAllNotebooks(false); })
-    .observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "style"] });
-
-  // no tema "auto", acompanha a troca de claro/escuro do sistema
-  try {
-    window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", function () {
-      if (currentCanvasTheme() === "auto") syncAllNotebooks(true);
-    });
-  } catch (e) { /* navegadores antigos */ }
-
-  // dado recebido pela entrada (datain) → $_DATA dentro do notebook
-  function pushData(rec, data, origin) {
-    rec.iframe.__omniConfig.data = data;     // vale também se o notebook ainda estiver carregando
-    rec.iframe.__omniConfig.origin = origin;
-    var w;
-    try { w = rec.iframe.contentWindow; } catch (e) { return; }
-    if (!w || !("__OMNI_SEARCH__" in w)) return; // o script de partida ainda não rodou
-    var value = data;
-    // recria o dado dentro do próprio notebook, para Array.isArray/instanceof funcionarem lá dentro
-    try { value = w.structuredClone(data); } catch (e) {}
-    w.$_DATA = value;
-    w.$_DATAORIGIN = origin;
-    try { w.dispatchEvent(new w.CustomEvent("datain", { detail: { data: value, from: origin } })); } catch (e) {}
-    if (typeof w.__omniRerun === "function") w.__omniRerun();
-  }
-
-  // valor atual de $_DATAOUT (a atribuição numa célula fica no estado do notebook)
-  function readDataOut(rec) {
-    var w;
-    try { w = rec.iframe.contentWindow; } catch (e) { return undefined; }
-    if (!w) return undefined;
-    var st = w.__omniState;
-    if (st && st.$_DATAOUT !== undefined) return st.$_DATAOUT;
-    return w.$_DATAOUT;
-  }
-
-  // envia $_DATAOUT pela saída de dados (dataout(id).send)
-  function sendDataOut(rec, always) {
-    var value = readDataOut(rec);
-    if (value === undefined) return;
-    if (!always && value === rec.lastSent) return;
-    rec.lastSent = value;
-    rec.out.send(value);
-  }
-
-  window.appomninotebook = function (id, params) {
-    params = params || {};
-    var el = document.getElementById(id);
-    var win = el.closest(".win");
-    var title = win ? win.dataset.name : "OmniNotebook";
-
-    var hl = hljsThemeFor(currentCanvasTheme());
-    var qs = new URLSearchParams();
-    qs.set("temptheme", hl);
-    if (params.url) {
-      var abs = String(params.url);
-      try { abs = new URL(abs, location.href).href; } catch (e) {}
-      qs.set("load", abs);
-    }
-
-    var iframe = document.createElement("iframe");
-    iframe.style.cssText = "width:100%;height:100%;border:none;display:block;background:transparent;";
-    iframe.setAttribute("allow", "clipboard-read; clipboard-write; fullscreen");
-
-    var rec = { title: title, iframe: iframe, hl: hl, lastSent: undefined };
-
-    // portas de dados do próprio Canvas Infinito: saída e entrada sempre disponíveis
-    rec.out = dataout(id, "$_DATAOUT");
-    rec.in = datain(id, {
-      data: function (dado, origem) {
-        pushData(rec, dado, origem);
-      },
-      disconnect: function () {
-        // sem nenhuma origem ligada, $_DATA volta a ficar vazio
-        if (Object.keys(rec.in.all()).length === 0) pushData(rec, undefined, undefined);
-      }
-    });
-
-    iframe.__omniConfig = {
-      search: "?" + qs.toString(),
-      storageKey: "omninotebook:" + key(title),
-      data: undefined,
-      origin: undefined,
-      themeCss: canvasThemeCss(),
-      afterRun: function () { sendDataOut(rec, true); }
-    };
-
-    notebooks.push(rec);
-    iframe.addEventListener("load", function () { syncNotebookTheme(rec, false); });
-    iframe.srcdoc = buildNotebookSrcdoc();
-    el.appendChild(iframe);
-
-    // $_DATAOUT alterado fora de uma execução (ex.: dentro de um fetch().then ou setTimeout)
-    var timer = setInterval(function () {
-      if (!iframe.isConnected) { clearInterval(timer); return; }
-      sendDataOut(rec, false);
-    }, 500);
-  };
-
-  window.omninotebook = function (url, titulo, w, h, x, y) {
-    var base = titulo || "OmniNotebook";
-    var title = base, n = 2;
-    while (exist(title)) title = base + " " + n++;
-    return rundoc(title, "appomninotebook", { url: url || null }, w, h, x, y);
-  };
-})();
+loadscript("https://omnicode.vercel.app/notebook/omninotebookcanvas.js");
 
 
 
-/* 
-AQUI FICA O ANTIGO NOTEBOOK
-*/
-
-      //
-      //
-      // -- NOTEBOOKS ------------------------------------
-
-      let countnotebooks = 1;
-
-      window.notebook = function () {
-        rundoc("Notebook " + countnotebooks, "opennotebook", {});
-        countnotebooks++;
-        center("Notebook " + (countnotebooks - 1));
-      }
-
-      window.opennotebook = function (id, dados) {
-        var el = document.getElementById(id);
-        el.innerHTML =
-          `<iframe temp="https://omnicode.vercel.app/notebook/?temptheme=${localStorage.getItem('infcanvas:theme')}" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; allowfullscreen" allowfullscreen style="width:100%;height:100%;border:none;display:block;"></iframe>`;
-        window.registerLazyFrame(el.querySelector('iframe[temp]'));
-      }
-
-      
 let getcssv = function (v) {
     return getComputedStyle(document.documentElement).getPropertyValue(v).slice(1);
 }
@@ -330,6 +31,20 @@ window.menu = function () {
       }
 
       setPan(0, 0);
+}
+
+window.documentacao_codeblocks = function () {
+  if (!exist("Documentação Visual Code Blocks")) {
+    omninotebook("https://omnicode.vercel.app/notebook/documentacao_codeblocks.html", "Documentação Visual Code Blocks");
+  }
+  center("Documentação Visual Code Blocks");
+}
+
+window.documentacao_codeblocksnocanvas = function () {
+  if (!exist("Usando Visual Code Blocks")) {
+    omninotebook("https://omnicode.vercel.app/canvas/codeblocksnocavas.html", "Usando Visual Code Blocks");
+  }
+  center("Usando Visual Code Blocks");
 }
 
 window.noteinstruct = function () {
@@ -365,6 +80,16 @@ window.notedatat = function () {
   center("Instruções DATAT");
   /*
   newidoc(`https://omnicode.vercel.app/notebook/?temptheme=${localStorage.getItem('infcanvas:theme')}&load=https://omnicode.vercel.app/canvas/sobredatat.html`, "Instruções DATAT"); */
+}
+
+window.dadoseditor = function () {
+  window.code("https://omnicode.vercel.app/examples/dadosdetestejson_code.js", "js");
+  centerlastframe();
+}
+
+window.dadosnotebook = function () {
+  window.omninotebook("https://omnicode.vercel.app/examples/dadosdetestejson_omninotebook.html");
+  centerlastframe();
 }
 
 window.exemploviz = function () {
@@ -435,7 +160,6 @@ window.omnicodelive = function () {
     centerlastframe();
 }
 
-
 window.exemplos = function () {
 
         let b = getcssv("--bg");
@@ -451,7 +175,6 @@ window.exemplos = function () {
 
       setPan(0, 500);
 }
-
 
 window.omnihelp = function () {
   
@@ -471,6 +194,7 @@ window.omnihelp = function () {
         localStorage.setItem('primeiroacesso', 'feito');
   
 }
+
 
 svg(`
   <svg  style="width: 100%; height: 100%;" viewBox="0 0 466 466" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -659,6 +383,7 @@ window.exemplosdgen = function () {
 
   center("Exemplos Javascript, P5, D3 e SVG");
 }
+
 
 window.lpjd = function () {
   
@@ -1341,11 +1066,13 @@ window.openshowtable = function (id, param) {
 }
 
 
+window.refp5js = function () {
+    if (!exist("Referência P5")) {
+        newidoc("https://p5js.org/reference/", "Referência P5", 1530, 960);
+    }
 
-
-
-
-
+    center("Referência P5");
+}
 
 
 
@@ -1550,7 +1277,6 @@ window.multiplan = function () {
   centerlastframe();
 }
 
-
 window.listaeditores = function () {
   if (!exist("Editores de Código")) {
     newidoc("https://poepalette.vercel.app/csv?css=https://poepalette.vercel.app/dev/bigblue.css&json=https://docs.google.com/spreadsheets/d/10wpfmMWn3igQF4rJBYCo8OR90igO1tfKwcmrot0ult0/edit#gid=0&plugins=https://docs.google.com/spreadsheets/d/10wpfmMWn3igQF4rJBYCo8OR90igO1tfKwcmrot0ult0/edit#gid=162814784&css=https://poepalette.vercel.app/dev/bigblue.css", "Editores de Código", 860, 650, 450, -450);
@@ -1558,7 +1284,6 @@ window.listaeditores = function () {
 
   center("Editores de Código");
 }
-
 
 window.legacy = function () {
 
@@ -1594,6 +1319,7 @@ window.poe = function () {
   }
 
 }
+
 
 
   let devmstate = "normal";
@@ -1713,7 +1439,7 @@ window.poe = function () {
   });
 
 
-  
+
 if (typeof localStorage.getItem('primeiroacesso') == 'undefined' || localStorage.getItem('primeiroacesso') == null || localStorage.getItem('primeiroacesso') == '') {
   omnihelp();
 }
@@ -2701,7 +2427,6 @@ https://omnicode.vercel.app/clr?theme=gruvbox&bgcolor=${getcssv("--bg")}&gutcolo
   };
   window.printconsole = function (n, msg) { conLine(CE.runs[n], 'log', String(msg)); };
 })();
-
 
 
 //
@@ -3706,6 +3431,1957 @@ https://omnicode.vercel.app/clr?theme=gruvbox&bgcolor=${getcssv("--bg")}&gutcolo
       s.height = ALTURA + 'px';
     }
     win._minW = 180; win._minH = 166;
+    return win;
+  };
+})();
+
+//
+// -- BLOCO VISUAL: MAP ------------------------------------------------------------------
+//
+// Bloco do Canvas Infinito que passa cada linha dos dados por um trecho de código: recebe um array
+// por datain, roda um loop em que o miolo é escrito pelo usuário e envia o resultado por dataout.
+//
+// Uso:  vmap(titulo, codigo, w, h, x, y)      (todos opcionais; null = padrão)
+//
+//       titulo      título da janela; sem ele: "map 1", "map 2"...
+//       codigo      miolo inicial do loop, em texto; sem ele: dataout = datain;
+//       w, h, x, y  tamanho e posição, como em rundoc()
+//
+//       Ex.:  vmap("Preço em dólar", "datain.usd = datain.preco / 5;\ndataout = datain;")
+//
+// No miolo:  datain       a linha atual
+//            dataout      o que vai para a saída; começa vazio em cada linha, e "", null e
+//                         undefined não entram (0 e false entram)
+//            i            o índice da linha; fulldatain é o array inteiro
+//            blockdataout o que já foi para a saída
+//            continue;    pula a linha
+//
+// Para filtrar, basta "if (datain.preco > 1500) dataout = datain;": as outras linhas ficam de fora.
+//
+// Roda 1,5 s depois da última tecla, na hora com Ctrl+Enter e a cada dado recebido. Cada execução
+// usa uma cópia nova dos dados, então alterar datain não se acumula. O código roda no próprio
+// ambiente do canvas (enxerga a DataT e as suas funções); um loop infinito trava a página.
+//
+// Atalhos: Tab / Shift+Tab = indentar · Ctrl+/ = comentar · Ctrl+Enter = rodar já
+// O ícone </> na aba mostra o código completo, pronto para o editor de código.
+//
+(function () {
+  'use strict';
+
+  var LARGURA = 460, ALTURA = 230; // tamanho inicial, quando nenhum é informado
+  var PAUSA = 1500;                // ms sem digitar antes de rodar
+  var PADRAO = '// EXAMPLE\ndataout = datain;';
+  var seq = 0;
+
+  var ANTES = [
+    'let fulldatain = $_DATA;',
+    'let datain = "";',
+    'let blockdataout = [];',
+    'let blockcounter = 0;',
+    'let dataout = "";',
+    '',
+    'for (let i=0; i<fulldatain.length; i++) {',
+    '  datain = fulldatain[i];',
+    '  dataout = "";',
+    '  // INÍCIO DO LOOP PROGRAMADO',
+    ''
+  ].join('\n');
+  var DEPOIS = [
+    '',
+    '  // FIM DO LOOP PROGRAMADO',
+    '  if (typeof dataout != "undefined" && dataout != null && dataout !== "") {',
+    '    blockdataout[blockcounter] = dataout;',
+    '    blockcounter++;',
+    '  }',
+    '}',
+    '$_DATAOUT = blockdataout;'
+  ].join('\n');
+  function completo(miolo) { // recua o miolo, a não ser que haja texto entre crases, que o recuo alteraria
+    return ANTES + (miolo.indexOf('`') === -1 ? miolo.replace(/^(?=.)/gm, '  ') : miolo) + DEPOIS;
+  }
+
+  var FONTE = '"Fira Code","JetBrains Mono","SF Mono",Menlo,Consolas,"Liberation Mono",monospace';
+  var CSS =
+    '.vmp{position:absolute;inset:0;padding:8px;display:flex;flex-direction:column;gap:8px;overflow:hidden;background:var(--win-bg);color:var(--text);font-size:12px}' +
+    '.vmp-area{position:relative;flex:1;min-height:0;border:1px solid var(--text);overflow:hidden}' +
+    '.vmp-hl,.vmp-ta{position:absolute;inset:0;width:100%;height:100%;margin:0;border:0;padding:8px;font:13px/20px ' + FONTE + ';' +
+      'tab-size:2;white-space:pre;letter-spacing:0;font-variant-ligatures:none;font-feature-settings:"liga" 0,"calt" 0}' +
+    '.vmp-hl{overflow:hidden;pointer-events:none;padding-right:60px;padding-bottom:60px}' + // folga: acompanha a rolagem do textarea até o fim
+    '.vmp-ta{overflow:auto;resize:none;outline:none;background:transparent;color:transparent;-webkit-text-fill-color:transparent;caret-color:var(--text)}' +
+    '.vmp-ta::selection{background:color-mix(in srgb,var(--accent) 32%,transparent)}' +
+    '.vmp-info{flex:none;line-height:16px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+    '.vmp-info.erro{color:#e5484d}' +
+    '.doc-tab .vmp-abrir{display:flex;align-items:center;justify-content:center;padding:0}' +
+    '.vmp-codigo{position:absolute;inset:0;width:100%;height:100%;margin:0;padding:8px;border:0;outline:none;resize:none;' +
+      'background:transparent;color:var(--text);font:13px/20px ' + FONTE + '}' +
+    // realce: as mesmas cores do editor de código
+    '.vmp .h-dt{color:var(--accent);font-weight:700}.vmp .h-com{font-style:italic}' +
+    '.vmp.escuro .h-kw{color:#c792ea}.vmp.escuro .h-str{color:#c3e88d}.vmp.escuro .h-num{color:#f78c6c}.vmp.escuro .h-com{color:#7a80a3}' +
+    '.vmp.escuro .h-fn,.vmp.escuro .h-prop{color:#82aaff}.vmp.escuro .h-lit{color:#ff9cac}.vmp.escuro .h-bi{color:#ffcb6b}' +
+    '.vmp.claro .h-kw{color:#8250df}.vmp.claro .h-str{color:#0a7f3f}.vmp.claro .h-num{color:#b35900}.vmp.claro .h-com{color:#8a8f98}' +
+    '.vmp.claro .h-fn{color:#1f5fbf}.vmp.claro .h-prop{color:#005cc5}.vmp.claro .h-lit{color:#c4314b}.vmp.claro .h-bi{color:#9a6700}';
+
+  function injetarCSS() {
+    if (document.getElementById('vmp-css')) return;
+    var s = document.createElement('style');
+    s.id = 'vmp-css'; s.textContent = CSS;
+    document.head.appendChild(s);
+  }
+
+  // ---- realce de sintaxe (o do editor de código, só com a parte de JavaScript) ----
+  function conjunto(t) { var o = Object.create(null); t.split(' ').forEach(function (p) { o[p] = 1; }); return o; }
+  var KW = conjunto('break case catch class const continue debugger default delete do else export extends finally for function if import in instanceof let new of return static super switch throw try typeof var void while with yield async await');
+  var LIT = conjunto('true false null undefined NaN Infinity this');
+  var BI = conjunto('console window document Math JSON Array Object String Number Boolean Date RegExp Map Set Symbol Error parseInt parseFloat isNaN isFinite structuredClone Intl');
+  var DT = conjunto('datain dataout fulldatain blockdataout blockcounter');
+  var RE = /(\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$))|("(?:\\[\s\S]|[^"\\\n])*"?|'(?:\\[\s\S]|[^'\\\n])*'?|`(?:\\[\s\S]|[^`\\])*`?)|(0[xXbBoO][\da-fA-F_]+n?|(?:\d[\d_]*\.?[\d_]*|\.\d[\d_]*)(?:[eE][+-]?\d+)?n?)|([A-Za-z_$\u00C0-\uFFFF][\w$\u00C0-\uFFFF]*)/g;
+  function esc(s) { return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+  function realcar(src) {
+    var out = '', fim = 0, m;
+    RE.lastIndex = 0;
+    while ((m = RE.exec(src))) {
+      out += esc(src.slice(fim, m.index));
+      var t = m[0], c = '';
+      if (m[1]) c = 'com';
+      else if (m[2]) c = 'str';
+      else if (m[3]) c = 'num';
+      else {
+        var j = RE.lastIndex; while (src.charCodeAt(j) === 32) j++;
+        var k = m.index - 1; while (k >= 0 && src.charCodeAt(k) === 32) k--;
+        if (src.charAt(k) === '.' && src.charAt(k - 1) !== '.') c = src.charAt(j) === '(' ? 'fn' : 'prop';
+        else if (DT[t]) c = 'dt';
+        else if (KW[t]) c = 'kw';
+        else if (LIT[t]) c = 'lit';
+        else if (BI[t]) c = 'bi';
+        else if (src.charAt(j) === '(') c = 'fn';
+      }
+      out += c ? '<span class="h-' + c + '">' + esc(t) + '</span>' : esc(t);
+      fim = RE.lastIndex;
+    }
+    return out + esc(src.slice(fim));
+  }
+  function fundoEscuro(el) {
+    var m = /rgba?\(\s*([\d.]+)[ ,]+([\d.]+)[ ,]+([\d.]+)/.exec(getComputedStyle(el).backgroundColor);
+    return !!m && 0.2126 * m[1] + 0.7152 * m[2] + 0.0722 * m[3] < 128;
+  }
+
+  // ---- teclas de edição (insertText mantém o desfazer do navegador) ----
+  function inserir(ta, texto) {
+    var ok = false;
+    try { ok = document.execCommand(texto === '' ? 'delete' : 'insertText', false, texto); } catch (e) {}
+    if (!ok) {
+      ta.setRangeText(texto, ta.selectionStart, ta.selectionEnd, 'end');
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  }
+  function mudarLinhas(ta, fn) { // aplica fn às linhas inteiras que a seleção toca
+    var v = ta.value, s = ta.selectionStart, e = ta.selectionEnd;
+    var a = v.lastIndexOf('\n', s - 1) + 1, b = v.indexOf('\n', e > s && v.charAt(e - 1) === '\n' ? e - 1 : e);
+    if (b < 0) b = v.length;
+    var velho = v.slice(a, b), novo = fn(velho.split('\n')).join('\n');
+    if (novo === velho) return;
+    ta.setSelectionRange(a, b);
+    inserir(ta, novo);
+    if (s === e) { var p = Math.max(a, s + novo.length - velho.length); ta.setSelectionRange(p, p); }
+    else ta.setSelectionRange(a, a + novo.length);
+  }
+  function comentar(linhas) {
+    var cheias = linhas.filter(function (l) { return /\S/.test(l); });
+    var todas = cheias.every(function (l) { return /^\s*\/\//.test(l); });
+    return linhas.map(function (l) {
+      return !/\S/.test(l) ? l : todas ? l.replace(/^(\s*)\/\/ ?/, '$1') : l.replace(/^(\s*)/, '$1// ');
+    });
+  }
+  function novaLinha(ta) {
+    var v = ta.value, s = ta.selectionStart;
+    var antes = v.slice(v.lastIndexOf('\n', s - 1) + 1, s), recuo = /^[ \t]*/.exec(antes)[0];
+    var ult = antes.trimEnd().slice(-1), par = { '{': '}', '[': ']', '(': ')' }[ult];
+    if (par && v.charAt(ta.selectionEnd) === par) {
+      inserir(ta, '\n' + recuo + '  \n' + recuo);
+      var p = s + recuo.length + 3;
+      ta.setSelectionRange(p, p);
+    } else inserir(ta, '\n' + recuo + (par ? '  ' : ''));
+  }
+
+  // ---- execução ----
+  function compilar(miolo) {
+    return new Function('$_DATA', 'let $_DATAOUT;\n' + completo(miolo) + '\nreturn $_DATAOUT;\n//# sourceURL=vmap-miolo.js');
+  }
+  function linhaDe(e) { var m = /vmap-miolo\.js:(\d+)/.exec(e && e.stack || ''); return m ? +m[1] : 0; }
+  var antesDoMiolo = null; // quantas linhas vêm antes do miolo na função criada (varia entre navegadores)
+  function linhaDoMiolo(e) {
+    if (antesDoMiolo === null) {
+      try { compilar('throw new Error();')([0]); } catch (x) { antesDoMiolo = linhaDe(x) - 1; }
+    }
+    return linhaDe(e) - antesDoMiolo;
+  }
+  function mensagem(e, miolo) {
+    var n = linhaDoMiolo(e), total = miolo.split('\n').length;
+    var t = e instanceof Error ? e.name + ': ' + e.message : String(e);
+    return (n >= 1 && n <= total && !(e instanceof SyntaxError) ? 'Linha ' + n + ' — ' : '') + t;
+  }
+
+  // janela do código completo: só um textarea, preenchido pelo bloco que a abriu
+  window.appvmapcodigo = function (id, p) {
+    injetarCSS();
+    var el = document.getElementById(id), ta = document.createElement('textarea');
+    el.style.position = 'relative';
+    ta.className = 'vmp-codigo';
+    ta.readOnly = true;
+    ta.spellcheck = false;
+    ta.wrap = 'off';
+    ta.setAttribute('aria-label', 'Código completo');
+    ta.dataset.de = p.de;
+    el.appendChild(ta);
+  };
+
+  window.appvmap = function (id, params) {
+    params = params || {};
+    var el = document.getElementById(id), win = el.closest('.win');
+    injetarCSS();
+    el.style.position = 'relative';
+    el.innerHTML =
+      '<div class="vmp">' +
+        '<div class="vmp-area"><pre class="vmp-hl" aria-hidden="true"></pre>' +
+          '<textarea class="vmp-ta" aria-label="Código do loop" wrap="off" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off"></textarea></div>' +
+        '<div class="vmp-info" role="status"></div>' +
+      '</div>';
+    var raiz = el.querySelector('.vmp'), hl = el.querySelector('.vmp-hl'), ta = el.querySelector('.vmp-ta'), elInfo = el.querySelector('.vmp-info');
+    ta.value = params.codigo === undefined || params.codigo === null ? PADRAO : String(params.codigo);
+
+    var miolo = ta.value;                // o código em vigor: só muda quando a digitação para
+    var dados = null, aviso = 'No Data'; // aviso: o que mostrar quando não há dados válidos
+    var origemAtual = null, espera = 0;
+    var enviou = false;                  // se a última saída enviada veio de uma execução
+
+    // ---- editor ----
+    function rolar() { hl.scrollTop = ta.scrollTop; hl.scrollLeft = ta.scrollLeft; }
+    function pintar() {
+      var escuro = fundoEscuro(raiz);
+      raiz.classList.toggle('escuro', escuro);
+      raiz.classList.toggle('claro', !escuro);
+      hl.innerHTML = realcar(ta.value) + '\n';
+      rolar();
+    }
+    ta.addEventListener('scroll', rolar);
+    ta.addEventListener('input', function () {
+      pintar();
+      clearTimeout(espera);
+      espera = setTimeout(usarTexto, PAUSA);
+    });
+    ta.addEventListener('keydown', function (e) {
+      var mod = e.ctrlKey || e.metaKey;
+      if (e.isComposing) return;
+      if (mod && e.key === 'Enter') { e.preventDefault(); usarTexto(); }
+      else if (mod && (e.key === '/' || e.code === 'Slash')) { e.preventDefault(); mudarLinhas(ta, comentar); }
+      else if (e.key === 'Tab' && !mod && !e.altKey) {
+        e.preventDefault();
+        if (e.shiftKey) mudarLinhas(ta, function (ls) { return ls.map(function (l) { return l.replace(/^( {1,2}|\t)/, ''); }); });
+        else if (ta.selectionStart === ta.selectionEnd) inserir(ta, '  ');
+        else mudarLinhas(ta, function (ls) { return ls.map(function (l) { return l && '  ' + l; }); });
+      }
+      else if (e.key === 'Enter' && !mod && !e.altKey && !e.shiftKey) { e.preventDefault(); novaLinha(ta); }
+    });
+    // o tema do canvas mudou: refaz o realce com as cores do tema novo
+    new MutationObserver(function (_, obs) { if (el.isConnected) pintar(); else obs.disconnect(); })
+      .observe(document.documentElement, { attributes: true });
+
+    // ---- rodar e enviar ----
+    function info(t, erro) { elInfo.textContent = elInfo.title = t; elInfo.classList.toggle('erro', !!erro); }
+    function esvaziar() { if (enviou) { enviou = false; saida.send([]); } }
+    function usarTexto() {
+      clearTimeout(espera); espera = 0;
+      miolo = ta.value;
+      atualizarCodigo();
+      rodar(false);
+    }
+    function rodar(dadosNovos) {
+      var r;
+      try {
+        var fn = compilar(miolo);
+        if (!dados) { info(aviso); esvaziar(); return; }
+        r = fn(structuredClone(dados)) || [];
+      } catch (e) {
+        // código com erro: mantém o último resultado enquanto se digita; com dados novos, esvazia,
+        // para não deixar adiante o resultado dos dados antigos
+        info(mensagem(e, miolo), true);
+        if (dadosNovos) esvaziar();
+        return;
+      }
+      if (saida.send(r) === false) { info('dataout não pode conter funções nem elementos do DOM', true); if (dadosNovos) esvaziar(); return; }
+      enviou = true;
+      info(dados.length + ' → ' + r.length + (r.length === 1 ? ' linha' : ' linhas'));
+    }
+
+    // ---- código completo ----
+    function acharCodigo() {
+      return Array.prototype.find.call(document.querySelectorAll('.vmp-codigo'), function (t) { return t.dataset.de === win.dataset.name; });
+    }
+    function atualizarCodigo() { var t = acharCodigo(); if (t) t.value = completo(miolo); }
+    function abrirCodigo() {
+      var nome = win.dataset.name, titulo = 'Código ' + nome;
+      if (!acharCodigo()) {
+        var g = win.classList.contains('maximized') && win._restore ? win._restore : win.style;
+        var x = parseFloat(g.left), y = parseFloat(g.top), w = parseFloat(g.width), h = parseFloat(g.height);
+        window.run(titulo, 'appvmapcodigo', { de: nome }, Math.max(w, 620), 470, x, y + h + 26); // logo abaixo do bloco
+        if (window.connect) window.connect(nome, titulo);
+      }
+      atualizarCodigo();
+      // traz para a vista se estiver fora da tela, atrás de outra janela ou sob o bloco maximizado
+      var t = acharCodigo(), r = t.getBoundingClientRect();
+      var topo = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      if (window.center && (topo !== t || r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight)) window.center(titulo);
+    }
+    var aba = win.querySelector('.doc-tab');
+    if (aba) {
+      var bt = document.createElement('button');
+      bt.className = 'win-max vmp-abrir'; // win-max: mesmo estilo dos outros botões, e a aba não arrasta a partir dele
+      bt.title = 'Mostrar o código completo, com o loop';
+      bt.innerHTML = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 4 1.5 8l4 4M10.5 4l4 4-4 4"/></svg>';
+      bt.addEventListener('click', function (e) { e.stopPropagation(); abrirCodigo(); });
+      aba.appendChild(bt);
+    }
+
+    // ---- ligações com outras janelas ----
+    function receber(d) {
+      dados = Array.isArray(d) && d.length ? d : null;
+      aviso = d === undefined || d === null || Array.isArray(d) ? 'No Data' : 'Wrong Data Format';
+      rodar(true);
+    }
+    var saida = window.dataout(id, 'map');
+    var entrada = window.datain(id, {
+      data: function (d, origem) { origemAtual = origem.title; receber(d); },
+      disconnect: function (origem) {
+        if (origem.title !== origemAtual) return;
+        // se houver outra janela ligada, passa a usar o dado dela
+        var resto = entrada.all(), t = Object.keys(resto).pop();
+        origemAtual = t === undefined ? null : t;
+        receber(t === undefined ? undefined : resto[t]);
+      }
+    });
+    pintar();
+    rodar(false);
+  };
+
+  window.vmap = function (titulo, codigo, w, h, x, y) {
+    var existe = function (t) { return window.exist && window.exist(t); };
+    titulo = titulo === undefined || titulo === null ? '' : String(titulo).trim();
+    if (!titulo) { do { titulo = 'map ' + (++seq); } while (existe(titulo)); }
+    else if (existe(titulo)) { // títulos iguais confundiriam linkdata, connect e a janela do código
+      var base = titulo, k = 1;
+      do { titulo = base + ' ' + (++k); } while (existe(titulo));
+      console.warn('vmap: já existe uma janela "' + base + '"; a nova se chama "' + titulo + '".');
+    }
+    var pos = [w, h, x, y].map(function (v) { return v === null ? undefined : v; });
+    var semPos = pos.every(function (v) { return v === undefined; });
+    if (!semPos) {
+      if (pos[0] === undefined) pos[0] = LARGURA;
+      if (pos[1] === undefined) pos[1] = ALTURA;
+    }
+    var win = window.rundoc(titulo, 'appvmap', { codigo: codigo }, pos[0], pos[1], pos[2], pos[3]);
+    // sem tamanho informado nem posição já gravada para este título: abre compacta, no mesmo centro
+    var gravada = null;
+    try { gravada = localStorage.getItem('infcanvas:' + titulo.toLowerCase()); } catch (e) {}
+    if (semPos && !gravada) {
+      var s = win.style;
+      s.left = parseFloat(s.left) + (parseFloat(s.width) - LARGURA) / 2 + 'px';
+      s.top = parseFloat(s.top) + (parseFloat(s.height) - ALTURA) / 2 + 'px';
+      s.width = LARGURA + 'px';
+      s.height = ALTURA + 'px';
+    }
+    win._minW = 200; win._minH = 130;
+    return win;
+  };
+})();
+
+//
+// -- BLOCO VISUAL: BFILTER --------------------------------------------------------------
+//
+// Versão visual da bfilter() da DataT para o Canvas Infinito: recebe dados tabulares por datain,
+// elimina as linhas sem dado na coluna escolhida e envia as demais por dataout.
+//
+// Uso:  vbfilter(titulo, col, w, h, x, y)      (todos opcionais; null = padrão)
+//
+//       titulo      título da janela; sem ele: "bfilter 1", "bfilter 2"...
+//       col         coluna inicial; se não existir nos dados recebidos, vale a primeira
+//       w, h, x, y  tamanho e posição, como em run()
+//
+//       Ex.:  vbfilter("Com cor", "cor", 340, 120, 100, 100)
+//
+// Entrada:  array de objetos. As linhas não precisam ter todas os mesmos elementos: o select lista
+//           as colunas encontradas em qualquer uma, e elemento ausente conta como sem dado.
+// Saída:    array com as linhas que têm dado na coluna. Envia ao receber dados e ao trocar de coluna.
+//
+// Conta como sem dado: "", null e undefined. Os valores 0 e false são dados e ficam. Isso depende da
+// comparação !== "" na bfilter; versões da DataT com != "" eliminam também 0 e false.
+//
+// O ícone </> no cabeçalho abre uma janela com a chamada equivalente na DataT.
+//
+(function () {
+  'use strict';
+
+  var LARGURA = 340, ALTURA = 120; // tamanho inicial, quando nenhum é informado
+  var seq = 0;
+
+  var CSS =
+    '.vbl{position:absolute;inset:0;padding:8px;display:flex;flex-direction:column;gap:8px;overflow:hidden;color:var(--text);font-size:12px}' +
+    '.vbl>select{flex:none;width:100%;height:28px;margin:0;padding:0 6px;font:inherit;color:var(--text);' +
+      'background:var(--win-bg);border:1px solid var(--text);border-radius:0}' +
+    '.vbl>select:disabled{opacity:.4}' +
+    '.vbl-info{flex:none;line-height:16px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+    // o botão entra depois do de maximizar no DOM (o canvas procura o primeiro .win-max), mas aparece antes dele
+    '.win-header-btns .vbl-abrir{order:-1;display:flex;align-items:center;justify-content:center;padding:0}' +
+    '.vbl-codigo{position:absolute;inset:0;width:100%;height:100%;margin:0;padding:8px;border:0;outline:none;resize:none;' +
+      'background:transparent;color:var(--text);font:13px/20px "Fira Code","JetBrains Mono",Menlo,Consolas,monospace}';
+
+  function injetarCSS() {
+    if (document.getElementById('vbl-css')) return;
+    var s = document.createElement('style');
+    s.id = 'vbl-css'; s.textContent = CSS;
+    document.head.appendChild(s);
+  }
+
+  // ---- cópia da bfilter() da DataT, para o bloco funcionar também sem ela ----
+  const bfilter = function (arr, crit) {
+    let newarr = [];
+    let c = 0;
+    for (let k = 0; k < arr.length; k++) {
+      if (arr[k][crit] !== "" && arr[k][crit] != undefined) {
+        newarr[c] = {};
+        newarr[c] = arr[k];
+        c++;
+      }
+    }
+    return newarr;
+  };
+
+  // colunas encontradas em qualquer linha, ou null se não for um array de objetos
+  function colunas(d) {
+    if (!Array.isArray(d)) return null;
+    var achadas = new Set();
+    for (var i = 0; i < d.length; i++) {
+      var r = d[i];
+      if (r === null || typeof r !== 'object' || Array.isArray(r)) return null;
+      for (var k of Object.keys(r)) achadas.add(k);
+    }
+    return achadas.size ? Array.from(achadas) : null;
+  }
+
+  // janela do código: só um textarea, preenchido pelo bloco que a abriu
+  window.appvbfiltercodigo = function (id, p) {
+    injetarCSS();
+    var el = document.getElementById(id), ta = document.createElement('textarea');
+    el.style.position = 'relative';
+    ta.className = 'vbl-codigo';
+    ta.readOnly = true;
+    ta.spellcheck = false;
+    ta.setAttribute('aria-label', 'Código');
+    ta.dataset.de = p.de;
+    el.appendChild(ta);
+  };
+
+  window.appvbfilter = function (id, params) {
+    params = params || {};
+    var el = document.getElementById(id), win = el.closest('.win');
+    injetarCSS();
+    el.style.position = 'relative';
+    el.innerHTML = '<div class="vbl"><select class="vbl-col" aria-label="Coluna" disabled></select><div class="vbl-info" role="status">No Data</div></div>';
+    var elCol = el.querySelector('.vbl-col'), elInfo = el.querySelector('.vbl-info');
+
+    var dados = null; // última tabela válida
+    var col = params.col === undefined || params.col === null ? null : String(params.col);
+    var origemAtual = null;
+    var enviou = false; // se a última saída enviada veio de uma tabela válida
+
+    // ---- filtrar e enviar ----
+    function aplicar() {
+      var r = bfilter(dados, col);
+      elInfo.textContent = r.length + ' de ' + dados.length + (dados.length === 1 ? ' linha' : ' linhas');
+      atualizarCodigo();
+      enviou = true;
+      saida.send(r);
+    }
+    function semTabela(msg) {
+      dados = null;
+      elCol.textContent = '';
+      elCol.disabled = true;
+      elInfo.textContent = msg;
+      atualizarCodigo();
+      if (enviou) { enviou = false; saida.send([]); } // não deixa adiante o resultado dos dados antigos
+    }
+    function receber(d) {
+      if (d === undefined || d === null || (Array.isArray(d) && !d.length)) return semTabela('No Data');
+      var cols = colunas(d);
+      if (!cols) return semTabela('Wrong Data Format');
+      dados = d;
+      if (cols.indexOf(col) === -1) col = cols[0]; // a coluna escolhida continua valendo se ainda existir
+      elCol.textContent = '';
+      cols.forEach(function (c) { elCol.add(new Option(c, c)); });
+      elCol.value = col;
+      elCol.disabled = false;
+      aplicar();
+    }
+    elCol.addEventListener('change', function () { col = elCol.value; aplicar(); });
+
+    // ---- código equivalente ----
+    function acharCodigo() {
+      return Array.prototype.find.call(document.querySelectorAll('.vbl-codigo'), function (t) { return t.dataset.de === win.dataset.name; });
+    }
+    function atualizarCodigo() {
+      var ta = acharCodigo();
+      if (ta) ta.value = dados ? 'bfilter(arr, ' + JSON.stringify(col) + ')' : '// ' + elInfo.textContent;
+    }
+    function abrirCodigo() {
+      var nome = win.dataset.name, titulo = 'Código ' + nome;
+      if (!acharCodigo()) {
+        var g = win.classList.contains('maximized') && win._restore ? win._restore : win.style;
+        var x = parseFloat(g.left), y = parseFloat(g.top), w = parseFloat(g.width), h = parseFloat(g.height);
+        window.run(titulo, 'appvbfiltercodigo', { de: nome }, w, 110, x, y + h + 26); // logo abaixo do bloco
+        if (window.connect) window.connect(nome, titulo);
+      }
+      atualizarCodigo();
+      // traz para a vista se estiver fora da tela, atrás de outra janela ou sob o bloco maximizado
+      var ta = acharCodigo(), r = ta.getBoundingClientRect();
+      var topo = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      if (window.center && (topo !== ta || r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight)) window.center(titulo);
+    }
+    var botoes = win.querySelector('.win-header-btns');
+    if (botoes) {
+      var bt = document.createElement('button');
+      bt.className = 'win-max vbl-abrir'; // win-max: mesmo estilo dos outros botões, e o cabeçalho não arrasta a partir dele
+      bt.title = 'Mostrar o código: a chamada equivalente na DataT';
+      bt.innerHTML = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 4 1.5 8l4 4M10.5 4l4 4-4 4"/></svg>';
+      bt.addEventListener('click', function (e) { e.stopPropagation(); abrirCodigo(); });
+      botoes.appendChild(bt);
+    }
+
+    // ---- ligações com outras janelas ----
+    var saida = window.dataout(id, 'bfilter');
+    var entrada = window.datain(id, {
+      data: function (d, origem) { origemAtual = origem.title; receber(d); },
+      disconnect: function (origem) {
+        if (origem.title !== origemAtual) return;
+        // se houver outra janela ligada, passa a usar o dado dela
+        var resto = entrada.all(), t = Object.keys(resto).pop();
+        origemAtual = t === undefined ? null : t;
+        receber(t === undefined ? undefined : resto[t]);
+      }
+    });
+  };
+
+  window.vbfilter = function (titulo, col, w, h, x, y) {
+    var existe = function (t) { return window.exist && window.exist(t); };
+    titulo = titulo === undefined || titulo === null ? '' : String(titulo).trim();
+    if (!titulo) { do { titulo = 'bfilter ' + (++seq); } while (existe(titulo)); }
+    else if (existe(titulo)) { // títulos iguais confundiriam linkdata, connect e a janela do código
+      var base = titulo, k = 1;
+      do { titulo = base + ' ' + (++k); } while (existe(titulo));
+      console.warn('vbfilter: já existe uma janela "' + base + '"; a nova se chama "' + titulo + '".');
+    }
+    var pos = [w, h, x, y].map(function (v) { return v === null ? undefined : v; });
+    var semPos = pos.every(function (v) { return v === undefined; });
+    if (!semPos) {
+      if (pos[0] === undefined) pos[0] = LARGURA;
+      if (pos[1] === undefined) pos[1] = ALTURA;
+    }
+    var win = window.run(titulo, 'appvbfilter', { col: col }, pos[0], pos[1], pos[2], pos[3]);
+    // sem tamanho informado nem posição já gravada para este título: abre compacta, no mesmo centro
+    var gravada = null;
+    try { gravada = localStorage.getItem('infcanvas:' + titulo.toLowerCase()); } catch (e) {}
+    if (semPos && !gravada) {
+      var s = win.style;
+      s.left = parseFloat(s.left) + (parseFloat(s.width) - LARGURA) / 2 + 'px';
+      s.top = parseFloat(s.top) + (parseFloat(s.height) - ALTURA) / 2 + 'px';
+      s.width = LARGURA + 'px';
+      s.height = ALTURA + 'px';
+    }
+    win._minW = 180; win._minH = 110;
+    return win;
+  };
+})();
+
+//
+// -- BLOCO VISUAL: CFILTER --------------------------------------------------------------
+//
+// Versão visual da cfilter() da DataT para o Canvas Infinito: recebe dados tabulares por datain,
+// mantém as linhas em que a coluna escolhida contém o texto (ou casa com a expressão regular) e
+// as envia por dataout.
+//
+// Uso:  vcfilter(titulo, col, filtro, w, h, x, y)      (todos opcionais; null = padrão)
+//
+//       titulo      título da janela; sem ele: "cfilter 1", "cfilter 2"...
+//       col         coluna inicial; se não existir nos dados recebidos, vale a primeira
+//       filtro      filtro inicial: texto ou expressão regular
+//       w, h, x, y  tamanho e posição, como em run()
+//
+//       Ex.:  vcfilter("Aprovados", "status", "(.*)ok", 340, 180, 100, 100)
+//             vcfilter(null, "produto", /^mesa/i)
+//
+// Entrada:  array de objetos. As linhas não precisam ter todas os mesmos elementos: o select lista
+//           as colunas encontradas em qualquer uma.
+// Saída:    array com as linhas selecionadas. Envia ao receber dados, ao trocar de coluna e quando o
+//           filtro muda (na pausa da digitação ou com Enter).
+//
+// O texto é sempre lido como expressão regular, sem diferenciar maiúsculas, como na cfilter: "."
+// vale qualquer caractere, e para procurar "c++" escreve-se "c\+\+". Também pode ser digitado entre
+// barras, /^mesa/; as opções depois da barra são ignoradas, porque a cfilter sempre usa só "i".
+//
+// Linhas sem dado na coluna ("", null e undefined) ficam sempre de fora, mesmo com o filtro vazio.
+// Os valores 0 e false são dados. Isso depende da comparação !== "" na cfilter; versões da DataT com
+// != "" eliminam também 0 e false.
+//
+// O ícone </> no cabeçalho abre uma janela com a chamada equivalente na DataT.
+//
+(function () {
+  'use strict';
+
+  var LARGURA = 340, ALTURA = 180; // tamanho inicial, quando nenhum é informado
+  var PAUSA = 200;                 // ms sem digitar antes de aplicar o filtro
+  var seq = 0;
+
+  var CSS =
+    '.vcf{position:absolute;inset:0;padding:8px;display:flex;flex-direction:column;gap:8px;overflow:hidden;color:var(--text);font-size:12px}' +
+    '.vcf>select,.vcf>input{flex:none;width:100%;height:28px;margin:0;padding:0 6px;font:inherit;color:var(--text);' +
+      'background:var(--win-bg);border:1px solid var(--text);border-radius:0}' +
+    '.vcf>select:disabled{opacity:.4}' +
+    '.vcf>input::placeholder{color:var(--muted);opacity:1}' +
+    '.vcf>hr{flex:none;width:100%;height:0;margin:5px 0;border:0;border-top:1px solid var(--win-border)}' +
+    '.vcf-info{flex:none;line-height:16px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+    // o botão entra depois do de maximizar no DOM (o canvas procura o primeiro .win-max), mas aparece antes dele
+    '.win-header-btns .vcf-abrir{order:-1;display:flex;align-items:center;justify-content:center;padding:0}' +
+    '.vcf-codigo{position:absolute;inset:0;width:100%;height:100%;margin:0;padding:8px;border:0;outline:none;resize:none;' +
+      'background:transparent;color:var(--text);font:13px/20px "Fira Code","JetBrains Mono",Menlo,Consolas,monospace}';
+
+  function injetarCSS() {
+    if (document.getElementById('vcf-css')) return;
+    var s = document.createElement('style');
+    s.id = 'vcf-css'; s.textContent = CSS;
+    document.head.appendChild(s);
+  }
+
+  // ---- cópia da cfilter() da DataT, para o bloco funcionar também sem ela ----
+  const cfilter = function (arr, crit, regex) {
+    let newarr = [];
+
+    let patt = new RegExp(regex, "i");
+
+    let c = 0;
+    for (let k = 0; k < arr.length; k++) {
+      if (
+        arr[k][crit] !== "" &&
+        arr[k][crit] != undefined &&
+        patt.test(arr[k][crit])
+      ) {
+        newarr[c] = {};
+        newarr[c] = arr[k];
+        c++;
+      }
+    }
+    return newarr;
+  };
+
+  // o filtro digitado e como ele se escreve em código; null se a expressão regular for inválida
+  function lerFiltro(texto) {
+    var m = /^\s*\/(.+)\/[a-z]*\s*$/.exec(texto);
+    try {
+      var r = new RegExp(m ? m[1] : texto, 'i');
+      return { valor: m ? m[1] : texto, codigo: m ? String(r) : JSON.stringify(texto) };
+    } catch (e) { return null; }
+  }
+
+  // colunas encontradas em qualquer linha, ou null se não for um array de objetos
+  function colunas(d) {
+    if (!Array.isArray(d)) return null;
+    var achadas = new Set();
+    for (var i = 0; i < d.length; i++) {
+      var r = d[i];
+      if (r === null || typeof r !== 'object' || Array.isArray(r)) return null;
+      for (var k of Object.keys(r)) achadas.add(k);
+    }
+    return achadas.size ? Array.from(achadas) : null;
+  }
+
+  // janela do código: só um textarea, preenchido pelo bloco que a abriu
+  window.appvcfiltercodigo = function (id, p) {
+    injetarCSS();
+    var el = document.getElementById(id), ta = document.createElement('textarea');
+    el.style.position = 'relative';
+    ta.className = 'vcf-codigo';
+    ta.readOnly = true;
+    ta.spellcheck = false;
+    ta.setAttribute('aria-label', 'Código');
+    ta.dataset.de = p.de;
+    el.appendChild(ta);
+  };
+
+  window.appvcfilter = function (id, params) {
+    params = params || {};
+    var el = document.getElementById(id), win = el.closest('.win');
+    injetarCSS();
+    el.style.position = 'relative';
+    el.innerHTML = '<div class="vcf"><select class="vcf-col" aria-label="Coluna" disabled></select><hr>' +
+      '<input type="text" class="vcf-filtro" aria-label="Filtro" placeholder="text or /regex/" spellcheck="false" autocomplete="off" autocapitalize="off">' +
+      '<div class="vcf-info" role="status">No Data</div></div>';
+    var elCol = el.querySelector('.vcf-col'), elFiltro = el.querySelector('.vcf-filtro'), elInfo = el.querySelector('.vcf-info');
+    elFiltro.value = params.filtro === undefined || params.filtro === null ? '' : String(params.filtro);
+
+    var dados = null; // última tabela válida
+    var col = params.col === undefined || params.col === null ? null : String(params.col);
+    var origemAtual = null, espera = 0;
+    var enviou = false; // se a última saída enviada veio de uma tabela válida
+
+    // ---- filtrar e enviar ----
+    function esvaziar() { if (enviou) { enviou = false; saida.send([]); } } // não deixa adiante o resultado dos dados antigos
+    function aplicar(dadosNovos) {
+      clearTimeout(espera); espera = 0;
+      var f = lerFiltro(elFiltro.value);
+      if (dados && !f) {
+        // filtro ainda incompleto (ex.: um parêntese aberto): mantém o último resultado enquanto se digita
+        elInfo.textContent = 'Invalid Pattern';
+        atualizarCodigo();
+        if (dadosNovos) esvaziar();
+        return;
+      }
+      if (!dados) return;
+      var r = cfilter(dados, col, f.valor);
+      elInfo.textContent = r.length + ' de ' + dados.length + (dados.length === 1 ? ' linha' : ' linhas');
+      atualizarCodigo();
+      enviou = true;
+      saida.send(r);
+    }
+    function semTabela(msg) {
+      dados = null;
+      elCol.textContent = '';
+      elCol.disabled = true;
+      elInfo.textContent = msg;
+      atualizarCodigo();
+      esvaziar();
+    }
+    function receber(d) {
+      if (d === undefined || d === null || (Array.isArray(d) && !d.length)) return semTabela('No Data');
+      var cols = colunas(d);
+      if (!cols) return semTabela('Wrong Data Format');
+      dados = d;
+      if (cols.indexOf(col) === -1) col = cols[0]; // a coluna escolhida continua valendo se ainda existir
+      elCol.textContent = '';
+      cols.forEach(function (c) { elCol.add(new Option(c, c)); });
+      elCol.value = col;
+      elCol.disabled = false;
+      aplicar(true);
+    }
+    elCol.addEventListener('change', function () { col = elCol.value; aplicar(false); });
+    elFiltro.addEventListener('input', function () {
+      clearTimeout(espera);
+      espera = setTimeout(function () { aplicar(false); }, PAUSA);
+    });
+    elFiltro.addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.isComposing) aplicar(false); });
+
+    // ---- código equivalente ----
+    function acharCodigo() {
+      return Array.prototype.find.call(document.querySelectorAll('.vcf-codigo'), function (t) { return t.dataset.de === win.dataset.name; });
+    }
+    function atualizarCodigo() {
+      var ta = acharCodigo();
+      var f = lerFiltro(elFiltro.value);
+      if (ta) ta.value = dados && f ? 'cfilter(arr, ' + JSON.stringify(col) + ', ' + f.codigo + ')' : '// ' + elInfo.textContent;
+    }
+    function abrirCodigo() {
+      var nome = win.dataset.name, titulo = 'Código ' + nome;
+      if (!acharCodigo()) {
+        var g = win.classList.contains('maximized') && win._restore ? win._restore : win.style;
+        var x = parseFloat(g.left), y = parseFloat(g.top), w = parseFloat(g.width), h = parseFloat(g.height);
+        window.run(titulo, 'appvcfiltercodigo', { de: nome }, w, 110, x, y + h + 26); // logo abaixo do bloco
+        if (window.connect) window.connect(nome, titulo);
+      }
+      atualizarCodigo();
+      // traz para a vista se estiver fora da tela, atrás de outra janela ou sob o bloco maximizado
+      var ta = acharCodigo(), r = ta.getBoundingClientRect();
+      var topo = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      if (window.center && (topo !== ta || r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight)) window.center(titulo);
+    }
+    var botoes = win.querySelector('.win-header-btns');
+    if (botoes) {
+      var bt = document.createElement('button');
+      bt.className = 'win-max vcf-abrir'; // win-max: mesmo estilo dos outros botões, e o cabeçalho não arrasta a partir dele
+      bt.title = 'Mostrar o código: a chamada equivalente na DataT';
+      bt.innerHTML = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 4 1.5 8l4 4M10.5 4l4 4-4 4"/></svg>';
+      bt.addEventListener('click', function (e) { e.stopPropagation(); abrirCodigo(); });
+      botoes.appendChild(bt);
+    }
+
+    // ---- ligações com outras janelas ----
+    var saida = window.dataout(id, 'cfilter');
+    var entrada = window.datain(id, {
+      data: function (d, origem) { origemAtual = origem.title; receber(d); },
+      disconnect: function (origem) {
+        if (origem.title !== origemAtual) return;
+        // se houver outra janela ligada, passa a usar o dado dela
+        var resto = entrada.all(), t = Object.keys(resto).pop();
+        origemAtual = t === undefined ? null : t;
+        receber(t === undefined ? undefined : resto[t]);
+      }
+    });
+  };
+
+  window.vcfilter = function (titulo, col, filtro, w, h, x, y) {
+    var existe = function (t) { return window.exist && window.exist(t); };
+    titulo = titulo === undefined || titulo === null ? '' : String(titulo).trim();
+    if (!titulo) { do { titulo = 'cfilter ' + (++seq); } while (existe(titulo)); }
+    else if (existe(titulo)) { // títulos iguais confundiriam linkdata, connect e a janela do código
+      var base = titulo, k = 1;
+      do { titulo = base + ' ' + (++k); } while (existe(titulo));
+      console.warn('vcfilter: já existe uma janela "' + base + '"; a nova se chama "' + titulo + '".');
+    }
+    var pos = [w, h, x, y].map(function (v) { return v === null ? undefined : v; });
+    var semPos = pos.every(function (v) { return v === undefined; });
+    if (!semPos) {
+      if (pos[0] === undefined) pos[0] = LARGURA;
+      if (pos[1] === undefined) pos[1] = ALTURA;
+    }
+    var win = window.run(titulo, 'appvcfilter', { col: col, filtro: filtro }, pos[0], pos[1], pos[2], pos[3]);
+    // sem tamanho informado nem posição já gravada para este título: abre compacta, no mesmo centro
+    var gravada = null;
+    try { gravada = localStorage.getItem('infcanvas:' + titulo.toLowerCase()); } catch (e) {}
+    if (semPos && !gravada) {
+      var s = win.style;
+      s.left = parseFloat(s.left) + (parseFloat(s.width) - LARGURA) / 2 + 'px';
+      s.top = parseFloat(s.top) + (parseFloat(s.height) - ALTURA) / 2 + 'px';
+      s.width = LARGURA + 'px';
+      s.height = ALTURA + 'px';
+    }
+    win._minW = 180; win._minH = 166;
+    return win;
+  };
+})();
+
+//
+// -- BLOCO VISUAL: RESCALE --------------------------------------------------------------
+//
+// Versão visual da rescale() da DataT para o Canvas Infinito: converte valores de uma escala para
+// outra. Cada linha é uma escala; as duas bolinhas de cada linha são o par de referências. Duas
+// linhas em cor de destaque ligam as referências correspondentes, e 10 linhas finas, em intervalos
+// iguais entre elas, mostram como a conversão distribui os valores. Recebe dados por datain e envia o
+// resultado por dataout.
+//
+// Uso:  vrescale(titulo, de, para, col, w, h, x, y)      (todos opcionais; null = padrão)
+//
+//       titulo      título da janela; sem ele: "rescale 1", "rescale 2"...
+//       de          par de referências da escala de origem (linha de cima); sem ele: [0, 100]
+//       para        par de referências da escala de destino (linha de baixo); sem ele: [0, 100]
+//       col         coluna a converter, quando a entrada for uma tabela; se não existir nos dados,
+//                   vale a primeira coluna numérica
+//       w, h, x, y  tamanho e posição, como em rundoc()
+//
+//       Ex.:  vrescale("Preço em %", [0, 3000], [0, 100], "preco")
+//             vrescale(null, [0, 100], [250, 260])      50 -> 255, 200 -> 270
+//
+// Entrada e saída:
+//   um número              -> o número convertido; o gráfico mostra o valor e o resultado
+//   array de números       -> array com cada número convertido
+//   array de objetos       -> as mesmas linhas, com a coluna escolhida convertida
+// Valores vazios ("", null, undefined) passam como estão. Texto numérico ("12.5") é convertido e sai
+// como número. Qualquer outro valor dá "Wrong Data Format"; referências de origem iguais, "Invalid Scale".
+//
+// Nas bolinhas: arrastar muda a referência; clicar no número e digitar também. As linhas se
+// reajustam ao soltar. As duas linhas usam a mesma régua, do menor ao maior dos quatro valores
+// (e do valor e do resultado, quando a entrada é um número), para mostrar a diferença entre as escalas.
+//
+// O ícone </> na aba abre uma janela com o código equivalente na DataT, com o loop quando for o caso.
+//
+(function () {
+  'use strict';
+
+  var LARGURA = 460, ALTURA = 230; // tamanho inicial, quando nenhum é informado
+  var PAD = 10;                    // distância das pontas das linhas às bordas (cabe a bolinha)
+  var TOPO = 30;                   // distância das linhas às bordas de cima e de baixo (cabem os números)
+  var seq = 0;
+
+  var CSS =
+    '.vrs{position:absolute;inset:0;padding:8px;display:flex;flex-direction:column;gap:8px;overflow:hidden;' +
+      'color:var(--text);font-size:12px;user-select:none;-webkit-user-select:none}' +
+    '.vrs [hidden]{display:none!important}' +
+    '.vrs-col{flex:none;width:100%;height:26px;padding:0 6px;font:inherit;color:var(--text);background:var(--win-bg);' +
+      'border:1px solid var(--text);border-radius:0}' +
+    '.vrs-palco{position:relative;flex:1;min-height:80px;touch-action:none;overflow:hidden}' +
+    '.vrs-palco>svg{position:absolute;inset:0;width:100%;height:100%;display:block;overflow:visible}' +
+    '.vrs-rot{position:absolute;inset:0;pointer-events:none}' +
+    '.vrs-rot>*{position:absolute;height:18px;line-height:16px;font:inherit;font-variant-numeric:tabular-nums;white-space:nowrap}' +
+    '.vrs-ref{pointer-events:auto;padding:0 2px;color:var(--accent);background:transparent;border:1px solid transparent;' +
+      'border-radius:0;outline:none;text-align:center;cursor:text}' +
+    '.vrs-ref:hover{border-bottom-color:var(--accent)}' +
+    '.vrs-ref:focus{color:var(--text);background:var(--win-bg);border-color:var(--text);user-select:text;-webkit-user-select:text}' +
+    '.vrs-val{padding:1px 3px;font-weight:600}' +
+    '.vrs-info{flex:none;line-height:16px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+    '.doc-tab .vrs-abrir{display:flex;align-items:center;justify-content:center;padding:0}' +
+    '.vrs-codigo{position:absolute;inset:0;width:100%;height:100%;margin:0;padding:8px;border:0;outline:none;resize:none;' +
+      'background:transparent;color:var(--text);font:13px/20px "Fira Code","JetBrains Mono",Menlo,Consolas,monospace}';
+
+  function injetarCSS() {
+    if (document.getElementById('vrs-css')) return;
+    var s = document.createElement('style');
+    s.id = 'vrs-css'; s.textContent = CSS;
+    document.head.appendChild(s);
+  }
+
+  // ---- cópia da rescale() da DataT, para o bloco funcionar também sem ela ----
+  const rescale = function ([a, b], [c, d]) {
+    return function (e) {
+      return ((e - a) / (b - a)) * (d - c) + c;
+    };
+  };
+
+  // número de verdade ou texto que é inteiramente um número ("12.5"); senão NaN
+  function num(v) {
+    if (typeof v === 'number') return isFinite(v) ? v : NaN;
+    if (typeof v === 'string' && /^\s*[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?\s*$/i.test(v)) return parseFloat(v);
+    return NaN;
+  }
+  function vazio(v) { return v === '' || v === null || v === undefined; }
+  function serve(v) { return vazio(v) || !isNaN(num(v)); }
+  function texto(v) { return String(Number(v.toPrecision(12))); }
+  // número por extenso, sem expoente, para o código gerado
+  function literal(v) { return v.toLocaleString('en-US', { useGrouping: false, maximumFractionDigits: 20 }); }
+
+  function lerPar(p, nome) {
+    if (p === undefined || p === null) return [0, 100];
+    if (Array.isArray(p) && p.length === 2 && !isNaN(num(p[0])) && !isNaN(num(p[1]))) return [num(p[0]), num(p[1])];
+    console.warn('vrescale: "' + nome + '" deve ser um par de números, como [0, 100]. Usando [0, 100].');
+    return [0, 100];
+  }
+
+  // número, lista de valores simples, tabela (array de objetos), vazio ou errado
+  function classificar(d) {
+    if (d === undefined || d === null || (Array.isArray(d) && !d.length)) return 'vazio';
+    if (!Array.isArray(d)) return isNaN(num(d)) ? 'errado' : 'numero';
+    if (d.every(function (v) { return v === null || typeof v !== 'object'; })) return 'lista';
+    if (d.every(function (v) { return v !== null && typeof v === 'object' && !Array.isArray(v); })) return 'tabela';
+    return 'errado';
+  }
+  function colunas(d) {
+    var achadas = new Set();
+    d.forEach(function (r) { Object.keys(r).forEach(function (k) { achadas.add(k); }); });
+    return Array.from(achadas);
+  }
+  function colunaNumerica(d, c) {
+    return d.every(function (r) { return serve(r[c]); }) && d.some(function (r) { return !vazio(r[c]); });
+  }
+
+  // janela do código: só um textarea, preenchido pelo bloco que a abriu
+  window.appvrescalecodigo = function (id, p) {
+    injetarCSS();
+    var el = document.getElementById(id), ta = document.createElement('textarea');
+    el.style.position = 'relative';
+    ta.className = 'vrs-codigo';
+    ta.readOnly = true;
+    ta.spellcheck = false;
+    ta.wrap = 'off';
+    ta.setAttribute('aria-label', 'Código');
+    ta.dataset.de = p.de;
+    el.appendChild(ta);
+  };
+
+  window.appvrescale = function (id, params) {
+    params = params || {};
+    var el = document.getElementById(id), win = el.closest('.win');
+    injetarCSS();
+    el.style.position = 'relative';
+    el.innerHTML =
+      '<div class="vrs">' +
+        '<select class="vrs-col" aria-label="Coluna" hidden></select>' +
+        '<div class="vrs-palco"><svg aria-hidden="true"></svg><div class="vrs-rot">' +
+          '<input class="vrs-ref" aria-label="Origem, referência 1" spellcheck="false" autocomplete="off">' +
+          '<input class="vrs-ref" aria-label="Origem, referência 2" spellcheck="false" autocomplete="off">' +
+          '<input class="vrs-ref" aria-label="Destino, referência 1" spellcheck="false" autocomplete="off">' +
+          '<input class="vrs-ref" aria-label="Destino, referência 2" spellcheck="false" autocomplete="off">' +
+          '<span class="vrs-val" hidden></span><span class="vrs-val" hidden></span>' +
+        '</div></div>' +
+        '<div class="vrs-info" role="status">No Data</div>' +
+      '</div>';
+    var elCol = el.querySelector('.vrs-col'), palco = el.querySelector('.vrs-palco'), svg = palco.querySelector('svg');
+    var elInfo = el.querySelector('.vrs-info');
+    var rotRef = el.querySelectorAll('.vrs-ref'), rotVal = el.querySelectorAll('.vrs-val');
+
+    var refs = [lerPar(params.de, 'de'), lerPar(params.para, 'para')]; // [linha][bolinha]
+    var dom = [[0, 1], [0, 1]];          // trecho mostrado em cada linha (o mesmo nas duas)
+    var dado, tipo = 'vazio', col = params.col === undefined || params.col === null ? null : String(params.col);
+    var origemAtual = null, enviou = false, arrasto = null, quadro = 0, editando = -1, antesDeEditar = 0;
+
+    function escalaValida() { return refs[0][0] !== refs[0][1]; }
+    function conv() { return rescale(refs[0], refs[1]); }
+    function dadoValido() {
+      if (tipo === 'numero') return true;
+      if (tipo === 'lista') return dado.every(serve);
+      if (tipo === 'tabela') return dado.every(function (r) { return serve(r[col]); });
+      return false;
+    }
+    // valor de entrada e resultado, quando a entrada é um número
+    function valorUnico() {
+      if (tipo !== 'numero' || !escalaValida()) return null;
+      var v = num(dado);
+      return [v, conv()(v)];
+    }
+
+    // ---- escala das linhas ----
+    // as duas linhas usam a mesma régua, do menor ao maior dos quatro valores de referência (e do
+    // valor e do resultado, quando a entrada é um número), para as linhas de ligação mostrarem a
+    // diferença entre as escalas
+    function ajustar() {
+      var u = valorUnico(), vs = refs[0].concat(refs[1], u || []);
+      var lo = Math.min.apply(null, vs), hi = Math.max.apply(null, vs);
+      var amp = hi - lo || Math.abs(hi) || 1;
+      dom[0] = dom[1] = [lo - amp * 0.06, hi + amp * 0.06];
+    }
+    function largura() { return palco.offsetWidth; }
+    function X(l, v) { var d = dom[l]; return PAD + (v - d[0]) / (d[1] - d[0]) * (largura() - 2 * PAD); }
+    function Y(l) { return l === 0 ? TOPO : palco.offsetHeight - TOPO; }
+
+    // ---- desenho ----
+    function colocar(itens, topo, W) { // números lado a lado, sem se sobrepor, dentro do palco
+      itens.forEach(function (i) { i.w = i.el.offsetWidth; i.x = i.cx - i.w / 2; });
+      itens.sort(function (a, b) { return a.cx - b.cx; });
+      var k, lim;
+      for (k = 1; k < itens.length; k++) itens[k].x = Math.max(itens[k].x, itens[k - 1].x + itens[k - 1].w + 4);
+      for (k = itens.length - 1, lim = W; k >= 0; k--) { itens[k].x = Math.min(itens[k].x, lim - itens[k].w); lim = itens[k].x - 4; }
+      for (k = 0, lim = 0; k < itens.length; k++) { itens[k].x = Math.max(itens[k].x, lim); lim = itens[k].x + itens[k].w + 4; }
+      itens.forEach(function (i) { i.el.style.left = i.x + 'px'; i.el.style.top = topo + 'px'; });
+    }
+    function desenhar() {
+      var W = largura(), H = palco.offsetHeight;
+      if (!W || !H) return;
+      var y0 = Y(0), y1 = Y(1), u = valorUnico();
+      var a = refs[0].map(function (v) { return X(0, v); }), b = refs[1].map(function (v) { return X(1, v); });
+      var s = '';
+      // 10 linhas finas, em intervalos iguais entre as duas ligações de referência
+      for (var k = 1; k <= 10; k++) {
+        var t = k / 11;
+        s += '<line x1="' + (a[0] + (a[1] - a[0]) * t) + '" y1="' + y0 + '" x2="' + (b[0] + (b[1] - b[0]) * t) + '" y2="' + y1 + '" ' +
+          'style="stroke:var(--text);stroke-width:1"/>';
+      }
+      // ligações das referências: a primeira de cada par entre si, e a segunda entre si
+      [0, 1].forEach(function (k) {
+        s += '<line x1="' + a[k] + '" y1="' + y0 + '" x2="' + b[k] + '" y2="' + y1 + '" style="stroke:var(--accent);stroke-width:1.5"/>';
+      });
+      s += '<line x1="' + PAD + '" x2="' + (W - PAD) + '" y1="' + y0 + '" y2="' + y0 + '" style="stroke:var(--text);stroke-width:1"/>';
+      s += '<line x1="' + PAD + '" x2="' + (W - PAD) + '" y1="' + y1 + '" y2="' + y1 + '" style="stroke:var(--text);stroke-width:1"/>';
+      if (u) {
+        var ux = [X(0, u[0]), X(1, u[1])];
+        s += '<line x1="' + ux[0] + '" y1="' + y0 + '" x2="' + ux[1] + '" y2="' + y1 + '" style="stroke:var(--text);stroke-width:2.5"/>';
+        ux.forEach(function (x, l) { s += '<circle cx="' + x + '" cy="' + Y(l) + '" r="5" style="fill:var(--text);stroke:var(--win-bg);stroke-width:1.5"/>'; });
+      }
+      [a, b].forEach(function (xs, l) {
+        xs.forEach(function (x) { s += '<circle cx="' + x + '" cy="' + Y(l) + '" r="6" style="fill:var(--accent);stroke:var(--win-bg);stroke-width:1.5"/>'; });
+      });
+      svg.innerHTML = s;
+
+      // números: referências em cor de destaque (editáveis), valor e resultado em negrito
+      rotRef.forEach(function (r, i) {
+        if (i !== editando) r.value = texto(refs[i >> 1][i & 1]);
+        r.style.width = Math.max(2, r.value.length) + 1.5 + 'ch';
+      });
+      rotVal.forEach(function (r, l) { r.hidden = !u; if (u) r.textContent = texto(u[l]); });
+      [0, 1].forEach(function (l) {
+        var itens = [0, 1].map(function (k) { return { el: rotRef[l * 2 + k], cx: X(l, refs[l][k]) }; });
+        if (u) itens.push({ el: rotVal[l], cx: X(l, u[l]) });
+        colocar(itens, l === 0 ? y0 - 24 : y1 + 6, W);
+      });
+    }
+
+    // ---- resultado ----
+    function esvaziar() { if (enviou) { enviou = false; saida.send([]); } }
+    function aplicar(dadosNovos) {
+      if (quadro) { cancelAnimationFrame(quadro); quadro = 0; }
+      var msg = tipo === 'vazio' ? 'No Data' : !dadoValido() ? 'Wrong Data Format' : !escalaValida() ? 'Invalid Scale' : null;
+      atualizarCodigo();
+      if (msg) {
+        elInfo.textContent = msg;
+        // escala inválida durante a edição: mantém o último resultado; com dados novos, esvazia
+        if (msg !== 'Invalid Scale' || dadosNovos) esvaziar();
+        return;
+      }
+      var f = conv(), r;
+      if (tipo === 'numero') {
+        r = f(num(dado));
+        elInfo.textContent = texto(num(dado)) + ' → ' + texto(r);
+      } else if (tipo === 'lista') {
+        r = dado.map(function (v) { return vazio(v) ? v : f(num(v)); });
+        elInfo.textContent = r.length + (r.length === 1 ? ' valor' : ' valores');
+      } else {
+        r = dado.map(function (linha) {
+          var n = Object.assign({}, linha);
+          if (!vazio(linha[col])) n[col] = f(num(linha[col]));
+          return n;
+        });
+        elInfo.textContent = r.length + (r.length === 1 ? ' linha' : ' linhas');
+      }
+      enviou = true;
+      saida.send(r);
+    }
+    // durante o arraste, no máximo um envio por quadro de tela
+    function agendar() { if (!quadro) quadro = requestAnimationFrame(function () { quadro = 0; aplicar(false); }); }
+
+    // ---- arrastar as bolinhas ----
+    function ponto(e) {
+      var r = palco.getBoundingClientRect(), s = palco.offsetWidth / r.width; // desconta o zoom do canvas
+      return { x: (e.clientX - r.left) * s, y: (e.clientY - r.top) * s };
+    }
+    function bolinha(e) {
+      var p = ponto(e), melhor = null, dist = e.pointerType === 'touch' ? 22 : 12;
+      [0, 1].forEach(function (l) {
+        [0, 1].forEach(function (k) {
+          var d = Math.hypot(p.x - X(l, refs[l][k]), p.y - Y(l));
+          if (d < dist) { dist = d; melhor = [l, k]; }
+        });
+      });
+      return melhor;
+    }
+    function arred(v, l) { // passo menor que 1px da linha
+      var amp = dom[l][1] - dom[l][0];
+      var c = Math.min(15, -Math.floor(Math.log10(amp / (largura() - 2 * PAD))));
+      var f = Math.pow(10, Math.abs(c));
+      return c < 0 ? Math.round(v / f) * f : Number(v.toFixed(c));
+    }
+    palco.addEventListener('pointerdown', function (e) {
+      if (e.button !== 0 || arrasto || e.target.tagName === 'INPUT') return;
+      var b = bolinha(e);
+      if (!b) return;
+      e.preventDefault();
+      if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+      palco.setPointerCapture(e.pointerId);
+      arrasto = { id: e.pointerId, l: b[0], k: b[1] };
+    });
+    palco.addEventListener('pointermove', function (e) {
+      if (!arrasto) { palco.style.cursor = bolinha(e) ? 'ew-resize' : ''; return; }
+      if (e.pointerId !== arrasto.id) return;
+      var l = arrasto.l, d = dom[l], x = ponto(e).x;
+      var v = d[0] + (x - PAD) / (largura() - 2 * PAD) * (d[1] - d[0]);
+      v = arred(Math.max(d[0], Math.min(d[1], v)), l);
+      if (v === refs[l][arrasto.k]) return;
+      refs[l][arrasto.k] = v;
+      desenhar();
+      agendar();
+    });
+    function soltar(e) {
+      if (!arrasto || e.pointerId !== arrasto.id) return;
+      arrasto = null;
+      ajustar(); // a linha se reajusta às referências novas
+      desenhar();
+      aplicar(false);
+    }
+    palco.addEventListener('pointerup', soltar);
+    palco.addEventListener('pointercancel', soltar);
+
+    // ---- digitar nos números ----
+    rotRef.forEach(function (r, i) {
+      var l = i >> 1, k = i & 1;
+      r.addEventListener('focus', function () { editando = i; antesDeEditar = refs[l][k]; r.select(); });
+      r.addEventListener('input', function () {
+        var v = num(r.value);
+        if (isNaN(v)) return;
+        refs[l][k] = v; // a bolinha pula para o valor digitado
+        ajustar(); desenhar(); aplicar(false);
+      });
+      r.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') r.blur();
+        else if (e.key === 'Escape') { refs[l][k] = antesDeEditar; r.blur(); }
+      });
+      r.addEventListener('blur', function () { editando = -1; ajustar(); desenhar(); aplicar(false); });
+    });
+
+    // ---- código equivalente ----
+    function codigo() {
+      var c = 'let conv = rescale([' + refs[0].map(literal).join(', ') + '], [' + refs[1].map(literal).join(', ') + ']);';
+      if (!escalaValida() || tipo === 'vazio' || !dadoValido()) return c;
+      if (tipo === 'numero') return c + '\nlet result = conv(n);';
+      var lp = '\nlet newarr = [];\nfor (let i = 0; i < arr.length; i++) {\n';
+      if (tipo === 'lista') return c + lp + '  newarr[i] = arr[i] === "" || arr[i] == null ? arr[i] : conv(arr[i]);\n}';
+      var v = 'arr[i][' + JSON.stringify(col) + ']';
+      return c + lp + '  newarr[i] = Object.assign({}, arr[i]);\n' +
+        '  if (' + v + ' !== "" && ' + v + ' != undefined) newarr[i][' + JSON.stringify(col) + '] = conv(' + v + ');\n}';
+    }
+    function acharCodigo() {
+      return Array.prototype.find.call(document.querySelectorAll('.vrs-codigo'), function (t) { return t.dataset.de === win.dataset.name; });
+    }
+    function atualizarCodigo() { var t = acharCodigo(); if (t) t.value = codigo(); }
+    function abrirCodigo() {
+      var nome = win.dataset.name, titulo = 'Código ' + nome;
+      if (!acharCodigo()) {
+        var g = win.classList.contains('maximized') && win._restore ? win._restore : win.style;
+        var x = parseFloat(g.left), y = parseFloat(g.top), w = parseFloat(g.width), h = parseFloat(g.height);
+        window.run(titulo, 'appvrescalecodigo', { de: nome }, Math.max(w, 560), 170, x, y + h + 26); // logo abaixo do bloco
+        if (window.connect) window.connect(nome, titulo);
+      }
+      atualizarCodigo();
+      // traz para a vista se estiver fora da tela, atrás de outra janela ou sob o bloco maximizado
+      var t = acharCodigo(), r = t.getBoundingClientRect();
+      var topo = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      if (window.center && (topo !== t || r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight)) window.center(titulo);
+    }
+    var aba = win.querySelector('.doc-tab');
+    if (aba) {
+      var bt = document.createElement('button');
+      bt.className = 'win-max vrs-abrir'; // win-max: mesmo estilo dos outros botões, e a aba não arrasta a partir dele
+      bt.title = 'Mostrar o código: a rescale da DataT com os parâmetros atuais';
+      bt.innerHTML = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 4 1.5 8l4 4M10.5 4l4 4-4 4"/></svg>';
+      bt.addEventListener('click', function (e) { e.stopPropagation(); abrirCodigo(); });
+      aba.appendChild(bt);
+    }
+
+    // ---- dados recebidos ----
+    function receber(d) {
+      dado = d;
+      tipo = classificar(d);
+      elCol.hidden = tipo !== 'tabela';
+      if (tipo === 'tabela') {
+        var cols = colunas(d);
+        if (cols.indexOf(col) === -1) col = cols.filter(function (c) { return colunaNumerica(d, c); })[0] || cols[0];
+        elCol.textContent = '';
+        cols.forEach(function (c) { elCol.add(new Option(c, c)); });
+        elCol.value = col;
+      }
+      ajustar();
+      desenhar();
+      aplicar(true);
+    }
+    elCol.addEventListener('change', function () { col = elCol.value; aplicar(false); });
+
+    var saida = window.dataout(id, 'rescale');
+    var entrada = window.datain(id, {
+      data: function (d, origem) { origemAtual = origem.title; receber(d); },
+      disconnect: function (origem) {
+        if (origem.title !== origemAtual) return;
+        // se houver outra janela ligada, passa a usar o dado dela
+        var resto = entrada.all(), t = Object.keys(resto).pop();
+        origemAtual = t === undefined ? null : t;
+        receber(t === undefined ? undefined : resto[t]);
+      }
+    });
+    new ResizeObserver(desenhar).observe(palco);
+    ajustar();
+    desenhar();
+  };
+
+  window.vrescale = function (titulo, de, para, col, w, h, x, y) {
+    var existe = function (t) { return window.exist && window.exist(t); };
+    titulo = titulo === undefined || titulo === null ? '' : String(titulo).trim();
+    if (!titulo) { do { titulo = 'rescale ' + (++seq); } while (existe(titulo)); }
+    else if (existe(titulo)) { // títulos iguais confundiriam linkdata, connect e a janela do código
+      var base = titulo, k = 1;
+      do { titulo = base + ' ' + (++k); } while (existe(titulo));
+      console.warn('vrescale: já existe uma janela "' + base + '"; a nova se chama "' + titulo + '".');
+    }
+    var pos = [w, h, x, y].map(function (v) { return v === null ? undefined : v; });
+    var semPos = pos.every(function (v) { return v === undefined; });
+    if (!semPos) {
+      if (pos[0] === undefined) pos[0] = LARGURA;
+      if (pos[1] === undefined) pos[1] = ALTURA;
+    }
+    var win = window.rundoc(titulo, 'appvrescale', { de: de, para: para, col: col }, pos[0], pos[1], pos[2], pos[3]);
+    // sem tamanho informado nem posição já gravada para este título: abre compacta, no mesmo centro
+    var gravada = null;
+    try { gravada = localStorage.getItem('infcanvas:' + titulo.toLowerCase()); } catch (e) {}
+    if (semPos && !gravada) {
+      var s = win.style;
+      s.left = parseFloat(s.left) + (parseFloat(s.width) - LARGURA) / 2 + 'px';
+      s.top = parseFloat(s.top) + (parseFloat(s.height) - ALTURA) / 2 + 'px';
+      s.width = LARGURA + 'px';
+      s.height = ALTURA + 'px';
+    }
+    win._minW = 220; win._minH = 150;
+    return win;
+  };
+})();
+
+//
+// -- BLOCO VISUAL: UNIQUE ---------------------------------------------------------------
+//
+// Versão visual da unique() da DataT para o Canvas Infinito: recebe dados tabulares por datain e
+// envia por dataout a lista dos valores diferentes que aparecem na coluna escolhida.
+//
+// Uso:  vunique(titulo, col, w, h, x, y)      (todos opcionais; null = padrão)
+//
+//       titulo      título da janela; sem ele: "unique 1", "unique 2"...
+//       col         coluna inicial; se não existir nos dados recebidos, vale a primeira
+//       w, h, x, y  tamanho e posição, como em run()
+//
+//       Ex.:  vunique("Cores", "cor", 340, 120, 100, 100)
+//
+// Entrada:  array de objetos. As linhas não precisam ter todas os mesmos elementos: o select lista
+//           as colunas encontradas em qualquer uma.
+// Saída:    array simples com os valores únicos. Envia ao receber dados e ao trocar de coluna.
+//
+// A lista sai como a unique original a monta (os valores viram chaves de um objeto):
+//   - todos os valores saem como texto: 2024 vira "2024";
+//   - valores que são inteiros não negativos vêm primeiro, em ordem crescente; os demais seguem na
+//     ordem em que aparecem;
+//   - vazio entra como "", e a falta do elemento numa linha entra como "undefined".
+//
+// O ícone </> no cabeçalho abre uma janela com a chamada equivalente na DataT.
+//
+(function () {
+  'use strict';
+
+  var LARGURA = 340, ALTURA = 120; // tamanho inicial, quando nenhum é informado
+  var seq = 0;
+
+  var CSS =
+    '.vun{position:absolute;inset:0;padding:8px;display:flex;flex-direction:column;gap:8px;overflow:hidden;color:var(--text);font-size:12px}' +
+    '.vun>select{flex:none;width:100%;height:28px;margin:0;padding:0 6px;font:inherit;color:var(--text);' +
+      'background:var(--win-bg);border:1px solid var(--text);border-radius:0}' +
+    '.vun>select:disabled{opacity:.4}' +
+    '.vun-info{flex:none;line-height:16px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+    // o botão entra depois do de maximizar no DOM (o canvas procura o primeiro .win-max), mas aparece antes dele
+    '.win-header-btns .vun-abrir{order:-1;display:flex;align-items:center;justify-content:center;padding:0}' +
+    '.vun-codigo{position:absolute;inset:0;width:100%;height:100%;margin:0;padding:8px;border:0;outline:none;resize:none;' +
+      'background:transparent;color:var(--text);font:13px/20px "Fira Code","JetBrains Mono",Menlo,Consolas,monospace}';
+
+  function injetarCSS() {
+    if (document.getElementById('vun-css')) return;
+    var s = document.createElement('style');
+    s.id = 'vun-css'; s.textContent = CSS;
+    document.head.appendChild(s);
+  }
+
+  // ---- cópia da unique() da DataT, para o bloco funcionar também sem ela ----
+  const unique = function (arr, crit) {
+    let newarr = [];
+
+    for (let i = 0; i < arr.length; i++) {
+      newarr[arr[i][crit]] = 0;
+    }
+
+    let list = [];
+
+    for (let key in newarr) {
+      list.push(key);
+    }
+
+    return list;
+  };
+
+  // colunas encontradas em qualquer linha, ou null se não for um array de objetos
+  function colunas(d) {
+    if (!Array.isArray(d)) return null;
+    var achadas = new Set();
+    for (var i = 0; i < d.length; i++) {
+      var r = d[i];
+      if (r === null || typeof r !== 'object' || Array.isArray(r)) return null;
+      for (var k of Object.keys(r)) achadas.add(k);
+    }
+    return achadas.size ? Array.from(achadas) : null;
+  }
+
+  // janela do código: só um textarea, preenchido pelo bloco que a abriu
+  window.appvuniquecodigo = function (id, p) {
+    injetarCSS();
+    var el = document.getElementById(id), ta = document.createElement('textarea');
+    el.style.position = 'relative';
+    ta.className = 'vun-codigo';
+    ta.readOnly = true;
+    ta.spellcheck = false;
+    ta.setAttribute('aria-label', 'Código');
+    ta.dataset.de = p.de;
+    el.appendChild(ta);
+  };
+
+  window.appvunique = function (id, params) {
+    params = params || {};
+    var el = document.getElementById(id), win = el.closest('.win');
+    injetarCSS();
+    el.style.position = 'relative';
+    el.innerHTML = '<div class="vun"><select class="vun-col" aria-label="Coluna" disabled></select><div class="vun-info" role="status">No Data</div></div>';
+    var elCol = el.querySelector('.vun-col'), elInfo = el.querySelector('.vun-info');
+
+    var dados = null; // última tabela válida
+    var col = params.col === undefined || params.col === null ? null : String(params.col);
+    var origemAtual = null;
+    var enviou = false; // se a última saída enviada veio de uma tabela válida
+
+    // ---- filtrar e enviar ----
+    function aplicar() {
+      var r = unique(dados, col);
+      elInfo.textContent = r.length + (r.length === 1 ? ' valor único' : ' valores únicos') + ' em ' + dados.length + (dados.length === 1 ? ' linha' : ' linhas');
+      atualizarCodigo();
+      enviou = true;
+      saida.send(r);
+    }
+    function semTabela(msg) {
+      dados = null;
+      elCol.textContent = '';
+      elCol.disabled = true;
+      elInfo.textContent = msg;
+      atualizarCodigo();
+      if (enviou) { enviou = false; saida.send([]); } // não deixa adiante o resultado dos dados antigos
+    }
+    function receber(d) {
+      if (d === undefined || d === null || (Array.isArray(d) && !d.length)) return semTabela('No Data');
+      var cols = colunas(d);
+      if (!cols) return semTabela('Wrong Data Format');
+      dados = d;
+      if (cols.indexOf(col) === -1) col = cols[0]; // a coluna escolhida continua valendo se ainda existir
+      elCol.textContent = '';
+      cols.forEach(function (c) { elCol.add(new Option(c, c)); });
+      elCol.value = col;
+      elCol.disabled = false;
+      aplicar();
+    }
+    elCol.addEventListener('change', function () { col = elCol.value; aplicar(); });
+
+    // ---- código equivalente ----
+    function acharCodigo() {
+      return Array.prototype.find.call(document.querySelectorAll('.vun-codigo'), function (t) { return t.dataset.de === win.dataset.name; });
+    }
+    function atualizarCodigo() {
+      var ta = acharCodigo();
+      if (ta) ta.value = dados ? 'unique(arr, ' + JSON.stringify(col) + ')' : '// ' + elInfo.textContent;
+    }
+    function abrirCodigo() {
+      var nome = win.dataset.name, titulo = 'Código ' + nome;
+      if (!acharCodigo()) {
+        var g = win.classList.contains('maximized') && win._restore ? win._restore : win.style;
+        var x = parseFloat(g.left), y = parseFloat(g.top), w = parseFloat(g.width), h = parseFloat(g.height);
+        window.run(titulo, 'appvuniquecodigo', { de: nome }, w, 110, x, y + h + 26); // logo abaixo do bloco
+        if (window.connect) window.connect(nome, titulo);
+      }
+      atualizarCodigo();
+      // traz para a vista se estiver fora da tela, atrás de outra janela ou sob o bloco maximizado
+      var ta = acharCodigo(), r = ta.getBoundingClientRect();
+      var topo = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      if (window.center && (topo !== ta || r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight)) window.center(titulo);
+    }
+    var botoes = win.querySelector('.win-header-btns');
+    if (botoes) {
+      var bt = document.createElement('button');
+      bt.className = 'win-max vun-abrir'; // win-max: mesmo estilo dos outros botões, e o cabeçalho não arrasta a partir dele
+      bt.title = 'Mostrar o código: a chamada equivalente na DataT';
+      bt.innerHTML = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 4 1.5 8l4 4M10.5 4l4 4-4 4"/></svg>';
+      bt.addEventListener('click', function (e) { e.stopPropagation(); abrirCodigo(); });
+      botoes.appendChild(bt);
+    }
+
+    // ---- ligações com outras janelas ----
+    var saida = window.dataout(id, 'unique');
+    var entrada = window.datain(id, {
+      data: function (d, origem) { origemAtual = origem.title; receber(d); },
+      disconnect: function (origem) {
+        if (origem.title !== origemAtual) return;
+        // se houver outra janela ligada, passa a usar o dado dela
+        var resto = entrada.all(), t = Object.keys(resto).pop();
+        origemAtual = t === undefined ? null : t;
+        receber(t === undefined ? undefined : resto[t]);
+      }
+    });
+  };
+
+  window.vunique = function (titulo, col, w, h, x, y) {
+    var existe = function (t) { return window.exist && window.exist(t); };
+    titulo = titulo === undefined || titulo === null ? '' : String(titulo).trim();
+    if (!titulo) { do { titulo = 'unique ' + (++seq); } while (existe(titulo)); }
+    else if (existe(titulo)) { // títulos iguais confundiriam linkdata, connect e a janela do código
+      var base = titulo, k = 1;
+      do { titulo = base + ' ' + (++k); } while (existe(titulo));
+      console.warn('vunique: já existe uma janela "' + base + '"; a nova se chama "' + titulo + '".');
+    }
+    var pos = [w, h, x, y].map(function (v) { return v === null ? undefined : v; });
+    var semPos = pos.every(function (v) { return v === undefined; });
+    if (!semPos) {
+      if (pos[0] === undefined) pos[0] = LARGURA;
+      if (pos[1] === undefined) pos[1] = ALTURA;
+    }
+    var win = window.run(titulo, 'appvunique', { col: col }, pos[0], pos[1], pos[2], pos[3]);
+    // sem tamanho informado nem posição já gravada para este título: abre compacta, no mesmo centro
+    var gravada = null;
+    try { gravada = localStorage.getItem('infcanvas:' + titulo.toLowerCase()); } catch (e) {}
+    if (semPos && !gravada) {
+      var s = win.style;
+      s.left = parseFloat(s.left) + (parseFloat(s.width) - LARGURA) / 2 + 'px';
+      s.top = parseFloat(s.top) + (parseFloat(s.height) - ALTURA) / 2 + 'px';
+      s.width = LARGURA + 'px';
+      s.height = ALTURA + 'px';
+    }
+    win._minW = 180; win._minH = 110;
+    return win;
+  };
+})();
+
+//
+// -- BLOCO VISUAL: ALPHABETIC -----------------------------------------------------------
+//
+// Versão visual da alphabetic() da DataT para o Canvas Infinito: recebe dados tabulares por datain,
+// ordena as linhas pela coluna escolhida, em ordem crescente, e as envia por dataout.
+//
+// Uso:  valphabetic(titulo, col, w, h, x, y)      (todos opcionais; null = padrão)
+//
+//       titulo      título da janela; sem ele: "alphabetic 1", "alphabetic 2"...
+//       col         coluna inicial; se não existir nos dados recebidos, vale a primeira
+//       w, h, x, y  tamanho e posição, como em run()
+//
+//       Ex.:  valphabetic("Por produto", "produto", 340, 120, 100, 100)
+//
+// Entrada:  array de objetos. As linhas não precisam ter todas os mesmos elementos.
+// Saída:    as mesmas linhas, ordenadas. Envia ao receber dados e ao trocar de coluna.
+//
+// Ordenação (versão corrigida da alphabetic; ver a cópia abaixo):
+//   - se todos os valores preenchidos forem números, ou textos que são números ("12.5"), a ordem é
+//     numérica: 9, 10, 100;
+//   - senão, é alfabética em português, sem diferenciar maiúsculas nem acentos, e com os números
+//     dentro do texto em ordem natural: "Mesa 7" antes de "Mesa 12";
+//   - vazios ("", null, undefined, ou a falta do elemento) vão para o fim;
+//   - valores iguais mantêm a ordem em que chegaram.
+// Nenhuma linha se perde nem se repete.
+//
+// O ícone </> no cabeçalho abre uma janela com a chamada equivalente na DataT.
+//
+(function () {
+  'use strict';
+
+  var LARGURA = 340, ALTURA = 120; // tamanho inicial, quando nenhum é informado
+  var seq = 0;
+
+  var CSS =
+    '.vab{position:absolute;inset:0;padding:8px;display:flex;flex-direction:column;gap:8px;overflow:hidden;color:var(--text);font-size:12px}' +
+    '.vab>select{flex:none;width:100%;height:28px;margin:0;padding:0 6px;font:inherit;color:var(--text);' +
+      'background:var(--win-bg);border:1px solid var(--text);border-radius:0}' +
+    '.vab>select:disabled{opacity:.4}' +
+    '.vab-info{flex:none;line-height:16px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+    // o botão entra depois do de maximizar no DOM (o canvas procura o primeiro .win-max), mas aparece antes dele
+    '.win-header-btns .vab-abrir{order:-1;display:flex;align-items:center;justify-content:center;padding:0}' +
+    '.vab-codigo{position:absolute;inset:0;width:100%;height:100%;margin:0;padding:8px;border:0;outline:none;resize:none;' +
+      'background:transparent;color:var(--text);font:13px/20px "Fira Code","JetBrains Mono",Menlo,Consolas,monospace}';
+
+  function injetarCSS() {
+    if (document.getElementById('vab-css')) return;
+    var s = document.createElement('style');
+    s.id = 'vab-css'; s.textContent = CSS;
+    document.head.appendChild(s);
+  }
+
+  // ---- cópia corrigida da alphabetic() da DataT, para o bloco funcionar também sem ela ----
+  // A versão anterior, com unique() e sortbylist(), perdia as linhas com null ou sem o elemento,
+  // repetia as linhas com 0 quando havia vazios (0 == ""), ordenava textos numéricos como texto
+  // ("10" antes de "9") e punha acentuadas e minúsculas depois de "Z".
+  const alphabetic = function (arr, crit) {
+    const vazio = (v) => v === "" || v === null || v === undefined;
+    const numero = (v) =>
+      typeof v === "number" ? Number.isFinite(v)
+        : typeof v === "string" && /^\s*[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?\s*$/i.test(v);
+
+    const preenchidos = arr.map((linha) => linha[crit]).filter((v) => !vazio(v));
+    const numerica = preenchidos.length > 0 && preenchidos.every(numero);
+    const texto = new Intl.Collator("pt-BR", { numeric: true, sensitivity: "base" });
+
+    // sort() mantém a ordem original entre valores iguais
+    return arr.slice().sort(function (a, b) {
+      const x = a[crit], y = b[crit];
+      if (vazio(x) || vazio(y)) return vazio(x) - vazio(y); // vazios no fim
+      return numerica ? Number(x) - Number(y) : texto.compare(String(x), String(y));
+    });
+  };
+
+  // a coluna tem só números (ordem numérica) ou não (ordem alfabética)?
+  function numerica(d, c) {
+    var p = d.map(function (r) { return r[c]; }).filter(function (v) { return v !== '' && v !== null && v !== undefined; });
+    return p.length > 0 && p.every(function (v) {
+      return typeof v === 'number' ? isFinite(v) : typeof v === 'string' && /^\s*[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?\s*$/i.test(v);
+    });
+  }
+
+  // colunas encontradas em qualquer linha, ou null se não for um array de objetos
+  function colunas(d) {
+    if (!Array.isArray(d)) return null;
+    var achadas = new Set();
+    for (var i = 0; i < d.length; i++) {
+      var r = d[i];
+      if (r === null || typeof r !== 'object' || Array.isArray(r)) return null;
+      for (var k of Object.keys(r)) achadas.add(k);
+    }
+    return achadas.size ? Array.from(achadas) : null;
+  }
+
+  // janela do código: só um textarea, preenchido pelo bloco que a abriu
+  window.appvalphabeticcodigo = function (id, p) {
+    injetarCSS();
+    var el = document.getElementById(id), ta = document.createElement('textarea');
+    el.style.position = 'relative';
+    ta.className = 'vab-codigo';
+    ta.readOnly = true;
+    ta.spellcheck = false;
+    ta.setAttribute('aria-label', 'Código');
+    ta.dataset.de = p.de;
+    el.appendChild(ta);
+  };
+
+  window.appvalphabetic = function (id, params) {
+    params = params || {};
+    var el = document.getElementById(id), win = el.closest('.win');
+    injetarCSS();
+    el.style.position = 'relative';
+    el.innerHTML = '<div class="vab"><select class="vab-col" aria-label="Coluna" disabled></select><div class="vab-info" role="status">No Data</div></div>';
+    var elCol = el.querySelector('.vab-col'), elInfo = el.querySelector('.vab-info');
+
+    var dados = null; // última tabela válida
+    var col = params.col === undefined || params.col === null ? null : String(params.col);
+    var origemAtual = null;
+    var enviou = false; // se a última saída enviada veio de uma tabela válida
+
+    // ---- filtrar e enviar ----
+    function aplicar() {
+      var r = alphabetic(dados, col);
+      elInfo.textContent = r.length + (r.length === 1 ? ' linha' : ' linhas') + ' · ordem ' + (numerica(dados, col) ? 'numérica' : 'alfabética');
+      atualizarCodigo();
+      enviou = true;
+      saida.send(r);
+    }
+    function semTabela(msg) {
+      dados = null;
+      elCol.textContent = '';
+      elCol.disabled = true;
+      elInfo.textContent = msg;
+      atualizarCodigo();
+      if (enviou) { enviou = false; saida.send([]); } // não deixa adiante o resultado dos dados antigos
+    }
+    function receber(d) {
+      if (d === undefined || d === null || (Array.isArray(d) && !d.length)) return semTabela('No Data');
+      var cols = colunas(d);
+      if (!cols) return semTabela('Wrong Data Format');
+      dados = d;
+      if (cols.indexOf(col) === -1) col = cols[0]; // a coluna escolhida continua valendo se ainda existir
+      elCol.textContent = '';
+      cols.forEach(function (c) { elCol.add(new Option(c, c)); });
+      elCol.value = col;
+      elCol.disabled = false;
+      aplicar();
+    }
+    elCol.addEventListener('change', function () { col = elCol.value; aplicar(); });
+
+    // ---- código equivalente ----
+    function acharCodigo() {
+      return Array.prototype.find.call(document.querySelectorAll('.vab-codigo'), function (t) { return t.dataset.de === win.dataset.name; });
+    }
+    function atualizarCodigo() {
+      var ta = acharCodigo();
+      if (ta) ta.value = dados ? 'alphabetic(arr, ' + JSON.stringify(col) + ')' : '// ' + elInfo.textContent;
+    }
+    function abrirCodigo() {
+      var nome = win.dataset.name, titulo = 'Código ' + nome;
+      if (!acharCodigo()) {
+        var g = win.classList.contains('maximized') && win._restore ? win._restore : win.style;
+        var x = parseFloat(g.left), y = parseFloat(g.top), w = parseFloat(g.width), h = parseFloat(g.height);
+        window.run(titulo, 'appvalphabeticcodigo', { de: nome }, w, 110, x, y + h + 26); // logo abaixo do bloco
+        if (window.connect) window.connect(nome, titulo);
+      }
+      atualizarCodigo();
+      // traz para a vista se estiver fora da tela, atrás de outra janela ou sob o bloco maximizado
+      var ta = acharCodigo(), r = ta.getBoundingClientRect();
+      var topo = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      if (window.center && (topo !== ta || r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight)) window.center(titulo);
+    }
+    var botoes = win.querySelector('.win-header-btns');
+    if (botoes) {
+      var bt = document.createElement('button');
+      bt.className = 'win-max vab-abrir'; // win-max: mesmo estilo dos outros botões, e o cabeçalho não arrasta a partir dele
+      bt.title = 'Mostrar o código: a chamada equivalente na DataT';
+      bt.innerHTML = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 4 1.5 8l4 4M10.5 4l4 4-4 4"/></svg>';
+      bt.addEventListener('click', function (e) { e.stopPropagation(); abrirCodigo(); });
+      botoes.appendChild(bt);
+    }
+
+    // ---- ligações com outras janelas ----
+    var saida = window.dataout(id, 'alphabetic');
+    var entrada = window.datain(id, {
+      data: function (d, origem) { origemAtual = origem.title; receber(d); },
+      disconnect: function (origem) {
+        if (origem.title !== origemAtual) return;
+        // se houver outra janela ligada, passa a usar o dado dela
+        var resto = entrada.all(), t = Object.keys(resto).pop();
+        origemAtual = t === undefined ? null : t;
+        receber(t === undefined ? undefined : resto[t]);
+      }
+    });
+  };
+
+  window.valphabetic = function (titulo, col, w, h, x, y) {
+    var existe = function (t) { return window.exist && window.exist(t); };
+    titulo = titulo === undefined || titulo === null ? '' : String(titulo).trim();
+    if (!titulo) { do { titulo = 'alphabetic ' + (++seq); } while (existe(titulo)); }
+    else if (existe(titulo)) { // títulos iguais confundiriam linkdata, connect e a janela do código
+      var base = titulo, k = 1;
+      do { titulo = base + ' ' + (++k); } while (existe(titulo));
+      console.warn('valphabetic: já existe uma janela "' + base + '"; a nova se chama "' + titulo + '".');
+    }
+    var pos = [w, h, x, y].map(function (v) { return v === null ? undefined : v; });
+    var semPos = pos.every(function (v) { return v === undefined; });
+    if (!semPos) {
+      if (pos[0] === undefined) pos[0] = LARGURA;
+      if (pos[1] === undefined) pos[1] = ALTURA;
+    }
+    var win = window.run(titulo, 'appvalphabetic', { col: col }, pos[0], pos[1], pos[2], pos[3]);
+    // sem tamanho informado nem posição já gravada para este título: abre compacta, no mesmo centro
+    var gravada = null;
+    try { gravada = localStorage.getItem('infcanvas:' + titulo.toLowerCase()); } catch (e) {}
+    if (semPos && !gravada) {
+      var s = win.style;
+      s.left = parseFloat(s.left) + (parseFloat(s.width) - LARGURA) / 2 + 'px';
+      s.top = parseFloat(s.top) + (parseFloat(s.height) - ALTURA) / 2 + 'px';
+      s.width = LARGURA + 'px';
+      s.height = ALTURA + 'px';
+    }
+    win._minW = 180; win._minH = 110;
+    return win;
+  };
+})();
+
+//
+// -- BLOCO VISUAL: SHUFFLE --------------------------------------------------------------
+//
+// Versão visual da shuffle() da DataT para o Canvas Infinito. Sem entrada ligada, gera uma lista de
+// listsize números inteiros diferentes, de 0 a maxvalue - 1, em ordem aleatória. Com uma tabela (ou
+// qualquer array) ligada por datain, usa essa lista para embaralhar as linhas, e os dois campos
+// passam a valer o número de linhas.
+//
+// Uso:  vshuffle(titulo, maxvalue, listsize, w, h, x, y)      (todos opcionais; null = padrão)
+//
+//       titulo      título da janela; sem ele: "shuffle 1", "shuffle 2"...
+//       maxvalue    valor inicial do campo maxvalue
+//       listsize    valor inicial do campo listsize
+//       w, h, x, y  tamanho e posição, como em run()
+//
+//       Ex.:  vshuffle(null, 10, 5)                 -> [7, 2, 9, 0, 4], por exemplo
+//             vshuffle("Amostra", null, 10)         -> com uma tabela ligada: 10 linhas sorteadas
+//
+// Com uma tabela, os campos vão para o número de linhas sempre que ele muda (os valores passados na
+// chamada valem para a primeira tabela). Mudando os campos:
+//   listsize menor que o número de linhas    -> amostra aleatória, sem repetir linhas
+//   maxvalue menor que o número de linhas    -> sorteia só entre as primeiras maxvalue linhas
+// listsize não pode passar de maxvalue, nem maxvalue do número de linhas.
+//
+// Sorteia de novo ao mudar os campos, ao receber dados e no ícone ↻ do cabeçalho.
+// O ícone </> no cabeçalho abre uma janela com o código equivalente na DataT.
+//
+(function () {
+  'use strict';
+
+  var LARGURA = 300, ALTURA = 170; // tamanho inicial, quando nenhum é informado
+  var PAUSA = 300;                 // ms sem digitar antes de sortear
+  var LIMITE = 1e6;                // listsize máximo (listas maiores travariam a página)
+  var seq = 0;
+
+  var CSS =
+    '.vsh{position:absolute;inset:0;padding:8px;display:flex;flex-direction:column;gap:8px;overflow:hidden;color:var(--text);font-size:12px}' +
+    '.vsh label{flex:none;display:grid;grid-template-columns:64px minmax(0,1fr);align-items:center;gap:8px;color:var(--muted)}' +
+    '.vsh input{width:100%;height:28px;margin:0;padding:0 6px;font:inherit;font-variant-numeric:tabular-nums;color:var(--text);' +
+      'background:var(--win-bg);border:1px solid var(--text);border-radius:0}' +
+    '.vsh hr{flex:none;width:100%;height:0;margin:5px 0;border:0;border-top:1px solid var(--win-border)}' +
+    '.vsh-info{flex:none;line-height:16px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+    // os botões entram depois do de maximizar no DOM (o canvas procura o primeiro .win-max), mas aparecem antes dele
+    '.win-header-btns .vsh-btn{order:-1;display:flex;align-items:center;justify-content:center;padding:0;font-size:14px;line-height:1}' +
+    '.vsh-codigo{position:absolute;inset:0;width:100%;height:100%;margin:0;padding:8px;border:0;outline:none;resize:none;' +
+      'background:transparent;color:var(--text);font:13px/20px "Fira Code","JetBrains Mono",Menlo,Consolas,monospace}';
+
+  function injetarCSS() {
+    if (document.getElementById('vsh-css')) return;
+    var s = document.createElement('style');
+    s.id = 'vsh-css'; s.textContent = CSS;
+    document.head.appendChild(s);
+  }
+
+  // ---- cópia corrigida da shuffle() da DataT, para o bloco funcionar também sem ela ----
+  // A versão anterior sorteava com parseInt(Math.random() * maxvalue): quando o sorteio dá um número
+  // muito pequeno, ele vira texto em notação científica ("1.5e-7") e o parseInt lê 1; assim, às vezes
+  // saíam números fora da faixa, e com listsize > maxvalue, em vez de travar, ela acabava devolvendo
+  // números errados. Além disso, ficava lenta com listas grandes (cada número novo era comparado com
+  // todos os anteriores, e os repetidos eram sorteados de novo).
+  // Esta versão sorteia cada número uma vez só (embaralhamento de Fisher-Yates, guardando apenas as
+  // posições trocadas) e recusa listsize > maxvalue.
+  const shuffle = function (maxvalue, listsize) {
+    maxvalue = Math.floor(maxvalue);
+    if (!(listsize <= maxvalue)) throw new RangeError("shuffle: listsize não pode ser maior que maxvalue");
+
+    let trocas = new Map();
+    let lista = [];
+
+    for (let i = 0; i < listsize; i++) {
+      let j = i + Math.floor(Math.random() * (maxvalue - i));
+      let vi = trocas.has(i) ? trocas.get(i) : i;
+      let vj = trocas.has(j) ? trocas.get(j) : j;
+      trocas.set(j, vi);
+      lista.push(vj);
+    }
+
+    return lista;
+  };
+
+  function inteiro(t) { // texto do campo -> inteiro não negativo, ou null
+    t = String(t).trim();
+    return /^\d+$/.test(t) ? Number(t) : null;
+  }
+
+  // janela do código: só um textarea, preenchido pelo bloco que a abriu
+  window.appvshufflecodigo = function (id, p) {
+    injetarCSS();
+    var el = document.getElementById(id), ta = document.createElement('textarea');
+    el.style.position = 'relative';
+    ta.className = 'vsh-codigo';
+    ta.readOnly = true;
+    ta.spellcheck = false;
+    ta.wrap = 'off';
+    ta.setAttribute('aria-label', 'Código');
+    ta.dataset.de = p.de;
+    el.appendChild(ta);
+  };
+
+  window.appvshuffle = function (id, params) {
+    params = params || {};
+    var el = document.getElementById(id), win = el.closest('.win');
+    injetarCSS();
+    el.style.position = 'relative';
+    el.innerHTML =
+      '<div class="vsh">' +
+        '<label>maxvalue<input type="text" inputmode="numeric" class="vsh-max" spellcheck="false" autocomplete="off"></label>' +
+        '<hr>' +
+        '<label>listsize<input type="text" inputmode="numeric" class="vsh-tam" spellcheck="false" autocomplete="off"></label>' +
+        '<div class="vsh-info" role="status"></div>' +
+      '</div>';
+    var elMax = el.querySelector('.vsh-max'), elTam = el.querySelector('.vsh-tam'), elInfo = el.querySelector('.vsh-info');
+    var dado = function (v) { return v === undefined || v === null ? '' : String(v); };
+    elMax.value = dado(params.maxvalue);
+    elTam.value = dado(params.listsize);
+
+    var linhas = null;        // array recebida; null = sem entrada
+    var tamanhoAntes = -1;    // número de linhas da última array recebida
+    var primeira = true;      // a primeira array respeita os valores passados na chamada
+    var origemAtual = null, espera = 0, enviou = false;
+    var lista = null;         // último sorteio válido
+
+    function problema(mx, tm) {
+      if (mx === null || tm === null) return elMax.value.trim() === '' && elTam.value.trim() === '' ? 'No Data' : 'Invalid Values';
+      if (tm > mx) return 'listsize > maxvalue';
+      if (linhas && mx > linhas.length) return 'maxvalue > ' + linhas.length + ' linhas';
+      if (tm > LIMITE) return 'listsize > ' + LIMITE;
+      return null;
+    }
+    function esvaziar() { if (enviou) { enviou = false; saida.send([]); } }
+    function sortear() {
+      clearTimeout(espera); espera = 0;
+      var mx = inteiro(elMax.value), tm = inteiro(elTam.value), msg = problema(mx, tm);
+      lista = null;
+      atualizarCodigo();
+      if (msg) { elInfo.textContent = msg; esvaziar(); return; }
+      lista = shuffle(mx, tm);
+      atualizarCodigo();
+      var r = linhas ? lista.map(function (i) { return linhas[i]; }) : lista;
+      elInfo.textContent = linhas
+        ? r.length + ' de ' + linhas.length + (linhas.length === 1 ? ' linha' : ' linhas') + ', em ordem aleatória'
+        : r.length + (r.length === 1 ? ' número' : ' números') + ' de 0 a ' + (mx - 1) + ', sem repetir';
+      enviou = true;
+      saida.send(r);
+    }
+    [elMax, elTam].forEach(function (c) {
+      c.addEventListener('input', function () { clearTimeout(espera); espera = setTimeout(sortear, PAUSA); });
+      c.addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.isComposing) sortear(); });
+    });
+
+    // ---- código equivalente ----
+    function codigo() {
+      var mx = inteiro(elMax.value), tm = inteiro(elTam.value);
+      var c = 'let list = shuffle(' + (mx === null ? 'maxvalue' : mx) + ', ' + (tm === null ? 'listsize' : tm) + ');';
+      if (!linhas) return c;
+      return c + '\nlet newarr = [];\nfor (let i = 0; i < list.length; i++) {\n  newarr[i] = arr[list[i]];\n}';
+    }
+    function acharCodigo() {
+      return Array.prototype.find.call(document.querySelectorAll('.vsh-codigo'), function (t) { return t.dataset.de === win.dataset.name; });
+    }
+    function atualizarCodigo() { var t = acharCodigo(); if (t) t.value = codigo(); }
+    function abrirCodigo() {
+      var nome = win.dataset.name, titulo = 'Código ' + nome;
+      if (!acharCodigo()) {
+        var g = win.classList.contains('maximized') && win._restore ? win._restore : win.style;
+        var x = parseFloat(g.left), y = parseFloat(g.top), w = parseFloat(g.width), h = parseFloat(g.height);
+        window.run(titulo, 'appvshufflecodigo', { de: nome }, Math.max(w, 380), 150, x, y + h + 26); // logo abaixo do bloco
+        if (window.connect) window.connect(nome, titulo);
+      }
+      atualizarCodigo();
+      // traz para a vista se estiver fora da tela, atrás de outra janela ou sob o bloco maximizado
+      var t = acharCodigo(), r = t.getBoundingClientRect();
+      var topo = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      if (window.center && (topo !== t || r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight)) window.center(titulo);
+    }
+    var aba = win.querySelector('.win-header-btns');
+    if (aba) {
+      // win-max: mesmo estilo dos outros botões, e o cabeçalho não arrasta a partir deles
+      var novo = document.createElement('button');
+      novo.className = 'win-max vsh-btn';
+      novo.title = 'Sortear de novo';
+      novo.textContent = '↻';
+      novo.addEventListener('click', function (e) { e.stopPropagation(); sortear(); });
+      aba.appendChild(novo);
+      var bt = document.createElement('button');
+      bt.className = 'win-max vsh-btn';
+      bt.title = 'Mostrar o código: a chamada equivalente na DataT';
+      bt.innerHTML = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 4 1.5 8l4 4M10.5 4l4 4-4 4"/></svg>';
+      bt.addEventListener('click', function (e) { e.stopPropagation(); abrirCodigo(); });
+      aba.appendChild(bt);
+    }
+
+    // ---- ligações com outras janelas ----
+    function receber(d) {
+      if (d === undefined || d === null || (Array.isArray(d) && !d.length)) {
+        // sem entrada (ou entrada vazia): volta a gerar só a lista de números
+        linhas = null; tamanhoAntes = -1;
+        sortear();
+        return;
+      }
+      if (!Array.isArray(d)) { linhas = null; elInfo.textContent = 'Wrong Data Format'; lista = null; atualizarCodigo(); esvaziar(); return; }
+      linhas = d;
+      if (d.length !== tamanhoAntes) {
+        // os campos vão para o número de linhas; na primeira tabela, valem os valores da chamada
+        if (!(primeira && params.maxvalue !== undefined && params.maxvalue !== null)) elMax.value = d.length;
+        if (!(primeira && params.listsize !== undefined && params.listsize !== null)) elTam.value = d.length;
+        tamanhoAntes = d.length;
+      }
+      primeira = false;
+      sortear();
+    }
+    var saida = window.dataout(id, 'shuffle');
+    var entrada = window.datain(id, {
+      data: function (d, origem) { origemAtual = origem.title; receber(d); },
+      disconnect: function (origem) {
+        if (origem.title !== origemAtual) return;
+        // se houver outra janela ligada, passa a usar o dado dela
+        var resto = entrada.all(), t = Object.keys(resto).pop();
+        origemAtual = t === undefined ? null : t;
+        receber(t === undefined ? undefined : resto[t]);
+      }
+    });
+    sortear();
+  };
+
+  window.vshuffle = function (titulo, maxvalue, listsize, w, h, x, y) {
+    var existe = function (t) { return window.exist && window.exist(t); };
+    titulo = titulo === undefined || titulo === null ? '' : String(titulo).trim();
+    if (!titulo) { do { titulo = 'shuffle ' + (++seq); } while (existe(titulo)); }
+    else if (existe(titulo)) { // títulos iguais confundiriam linkdata, connect e a janela do código
+      var base = titulo, k = 1;
+      do { titulo = base + ' ' + (++k); } while (existe(titulo));
+      console.warn('vshuffle: já existe uma janela "' + base + '"; a nova se chama "' + titulo + '".');
+    }
+    var pos = [w, h, x, y].map(function (v) { return v === null ? undefined : v; });
+    var semPos = pos.every(function (v) { return v === undefined; });
+    if (!semPos) {
+      if (pos[0] === undefined) pos[0] = LARGURA;
+      if (pos[1] === undefined) pos[1] = ALTURA;
+    }
+    var win = window.run(titulo, 'appvshuffle', { maxvalue: maxvalue, listsize: listsize }, pos[0], pos[1], pos[2], pos[3]);
+    // sem tamanho informado nem posição já gravada para este título: abre compacta, no mesmo centro
+    var gravada = null;
+    try { gravada = localStorage.getItem('infcanvas:' + titulo.toLowerCase()); } catch (e) {}
+    if (semPos && !gravada) {
+      var s = win.style;
+      s.left = parseFloat(s.left) + (parseFloat(s.width) - LARGURA) / 2 + 'px';
+      s.top = parseFloat(s.top) + (parseFloat(s.height) - ALTURA) / 2 + 'px';
+      s.width = LARGURA + 'px';
+      s.height = ALTURA + 'px';
+    }
+    win._minW = 200; win._minH = 166;
     return win;
   };
 })();

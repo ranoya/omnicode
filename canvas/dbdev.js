@@ -24,23 +24,6 @@ window.listaeditores = function () {
 }
 
 
-window.notedb = function () {
-  if (!exist("Instruções SQL")) {
-    omninotebook("https://omnicode.vercel.app/canvas/sql.html", "Instruções SQL", "42%", "85%", "2%", "3%");
-  }
-  center("Instruções SQL");
-  /* newidoc(`https://omnicode.vercel.app/notebook/?temptheme=${localStorage.getItem('infcanvas:theme')}&load=https://omnicode.vercel.app/canvas/sql.html`, "Instruções"); */
-}
-
-window.notedatat = function () {
-  if (!exist("Instruções DATAT")) {
-    omninotebook("https://omnicode.vercel.app/canvas/sobredatat.html", "Instruções DATAT", "42%", "85%", "50%", "3%");
-  }
-  center("Instruções DATAT");
-  /*
-  newidoc(`https://omnicode.vercel.app/notebook/?temptheme=${localStorage.getItem('infcanvas:theme')}&load=https://omnicode.vercel.app/canvas/sobredatat.html`, "Instruções DATAT"); */
-}
-
 window.exemploviz = function () {
   code("https://omnidocs.vercel.app/livros/assets/codigosp5/processatabular.js", "P5", 787, 815, 335, -1080, "Visualização");
   datatgsdata();
