@@ -1593,7 +1593,9 @@
   // Inputs.vrescale(dados, de, para, coluna)
   //   Versão de célula do bloco vrescale do Canvas Infinito (rescale da DataT): converte valores
   //   de uma escala para outra. Cada linha do gráfico é uma escala; as duas bolinhas de cada linha
-  //   são o par de referências, e o polígono liga as referências correspondentes.
+  //   são o par de referências. Duas linhas em cor de destaque ligam as referências
+  //   correspondentes, e 10 linhas finas, em intervalos iguais entre elas, mostram como a
+  //   conversão distribui os valores.
   //     dados   um número, um array de números ou um array de objetos (tabela)
   //     de      par de referências da escala de origem (linha de cima); sem ele: [0, 100]
   //     para    par de referências da escala de destino (linha de baixo); sem ele: [0, 100]
@@ -1607,7 +1609,6 @@
 
   var PAD_VRS = 10;   // distância das pontas das linhas às bordas (cabe a bolinha)
   var TOPO_VRS = 30;  // distância das linhas às bordas de cima e de baixo (cabem os números)
-  var seqVrs = 0;
 
   var CSS_VRS =
     '.vrs{display:grid;grid-template-columns:minmax(0,1fr) 28px;gap:8px;padding:6px 0;max-width:640px;' +
@@ -1677,7 +1678,6 @@
   // ---- uma interface vrescale (vive entre execuções do notebook) ----
   function criarVrescale(deInicial, paraInicial, colInicial) {
     injetarCSSVrs();
-    var pat = 'vrs-pat-' + (++seqVrs);
     var el = document.createElement('div');
     el.className = 'vrs';
     el.innerHTML =
@@ -1748,10 +1748,16 @@
       var y0 = Y(0), y1 = Y(1), u = valorUnico();
       var a = refs[0].map(function (v) { return X(0, v); }), b = refs[1].map(function (v) { return X(1, v); });
       var s = '';
-      s += '<defs><pattern id="' + pat + '" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">' +
-        '<rect width="1" height="4" style="fill:var(--theme-accent,#4b72d8)"/></pattern></defs>';
-      s += '<polygon points="' + [a[0], y0, a[1], y0, b[1], y1, b[0], y1].join(' ') + '" fill="url(#' + pat + ')" ' +
-        'style="stroke:var(--theme-accent,#4b72d8);stroke-width:1;stroke-linejoin:round"/>';
+      // 10 linhas finas, em intervalos iguais entre as duas ligações de referência
+      for (var k = 1; k <= 10; k++) {
+        var t = k / 11;
+        s += '<line x1="' + (a[0] + (a[1] - a[0]) * t) + '" y1="' + y0 + '" x2="' + (b[0] + (b[1] - b[0]) * t) + '" y2="' + y1 + '" ' +
+          'style="stroke:var(--theme-text,#242424);stroke-width:1"/>';
+      }
+      // ligações das referências: a primeira de cada par entre si, e a segunda entre si
+      [0, 1].forEach(function (k) {
+        s += '<line x1="' + a[k] + '" y1="' + y0 + '" x2="' + b[k] + '" y2="' + y1 + '" style="stroke:var(--theme-accent,#4b72d8);stroke-width:1.5"/>';
+      });
       s += '<line x1="' + PAD_VRS + '" x2="' + (W - PAD_VRS) + '" y1="' + y0 + '" y2="' + y0 + '" style="stroke:var(--theme-text,#242424);stroke-width:1"/>';
       s += '<line x1="' + PAD_VRS + '" x2="' + (W - PAD_VRS) + '" y1="' + y1 + '" y2="' + y1 + '" style="stroke:var(--theme-text,#242424);stroke-width:1"/>';
       if (u) {
