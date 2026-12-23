@@ -459,7 +459,18 @@
      let convertido = Inputs.vrescale(dados, de, para, coluna)
      Mostra as duas escalas (bolinhas arrastáveis, números editáveis) e devolve os dados convertidos
      da escala `de` para a escala `para` (pares como [0, 100]). dados pode ser um número, um array
-     de números ou uma tabela; coluna escolhe a coluna da tabela. Todos, menos dados, são opcionais. -->
+     de números ou uma tabela; coluna escolhe a coluna da tabela. Todos, menos dados, são opcionais.
+     let valores = Inputs.vunique(dados, coluna)
+     Mostra um select com as colunas e devolve a lista dos valores diferentes da coluna escolhida
+     (como a unique da DataT: tudo como texto). coluna é opcional e define a coluna inicial.
+     let ordenadas = Inputs.valphabetic(dados, coluna)
+     Mostra um select com as colunas e devolve as linhas ordenadas pela coluna escolhida (numérica
+     ou alfabética em português; vazios no fim). coluna é opcional e define a coluna inicial.
+     let sorteio = Inputs.vshuffle(maxvalue, listsize)
+     let amostra = Inputs.vshuffle(dados, maxvalue, listsize)
+     Sem dados, devolve listsize inteiros diferentes de 0 a maxvalue - 1, em ordem aleatória; com
+     um array, devolve as linhas embaralhadas (ou uma amostra). O sorteio só muda ao mexer nos
+     campos, no botão ↻ ou quando o número de linhas muda. -->
 <script>
 (function () {
   'use strict';
@@ -1940,9 +1951,475 @@
     return st.resultado();
   }
 
+  // =============================================================================================
+  // Inputs.vunique(dados, coluna)
+  //   Versão de célula do bloco vunique do Canvas Infinito (unique da DataT). Mostra um select
+  //   com as colunas e devolve a lista dos valores diferentes que aparecem na coluna escolhida.
+  //   Trocar a coluna reexecuta o notebook.
+  //     dados   array de objetos; as linhas não precisam ter todas os mesmos elementos
+  //     coluna  coluna inicial; se não existir nos dados, vale a primeira
+  //   A lista sai como a unique original a monta (os valores viram chaves de um objeto): todos
+  //   como texto (2024 vira "2024"); inteiros não negativos primeiro, em ordem crescente, e os
+  //   demais na ordem em que aparecem; vazio entra como "" e elemento ausente como "undefined".
+  //   Sem dados válidos, devolve [].
+  // =============================================================================================
+
+  var CSS_VUN =
+    '.vun{display:grid;grid-template-columns:minmax(0,1fr) 28px;gap:8px;padding:6px 0;max-width:640px;' +
+      'color:var(--theme-text,#242424);font:12px/14px ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}' +
+    '.vun [hidden]{display:none!important}' +
+    '.vun select,.vun button{width:100%;height:28px;margin:0;padding:0 6px;font:inherit;color:var(--theme-text,#242424);' +
+      'background:var(--theme-bg,#fff);border:1px solid var(--theme-text,#242424);border-radius:0;box-sizing:border-box}' +
+    '.vun select:disabled{opacity:.4}' +
+    '.vun .vun-cod{padding:0;display:flex;align-items:center;justify-content:center;cursor:pointer;background:transparent;' +
+      'color:var(--theme-muted,#888);border-color:var(--theme-line,#ddd)}' +
+    '.vun .vun-cod:hover,.vun .vun-cod.on{color:var(--theme-text,#242424);border-color:var(--theme-text,#242424)}' +
+    '.vun-info{grid-column:1/-1;line-height:16px;color:var(--theme-muted,#888);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+    '.vun-codigo{grid-column:1/-1;margin:0;padding:6px 8px;border-left:2px solid var(--theme-line,#ddd);color:var(--theme-text,#242424);' +
+      'font:12px/18px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;user-select:text;-webkit-user-select:text}';
+
+  function injetarCSSVun() {
+    if (document.getElementById('vun-css')) return;
+    var s = document.createElement('style');
+    s.id = 'vun-css'; s.textContent = CSS_VUN;
+    document.head.appendChild(s);
+  }
+
+  // ---- cópia da unique() da DataT, para funcionar também sem ela ----
+  const unique = function (arr, crit) {
+    let newarr = [];
+    for (let i = 0; i < arr.length; i++) {
+      newarr[arr[i][crit]] = 0;
+    }
+    let list = [];
+    for (let key in newarr) {
+      list.push(key);
+    }
+    return list;
+  };
+
+  // ---- uma interface vunique (vive entre execuções do notebook) ----
+  function criarVunique(colInicial) {
+    injetarCSSVun();
+    var el = document.createElement('div');
+    el.className = 'vun';
+    el.innerHTML =
+      '<select class="vun-col" aria-label="Coluna" disabled></select>' +
+      '<button type="button" class="vun-cod" title="Mostrar a chamada equivalente na DataT">' +
+        '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" ' +
+        'stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 4 1.5 8l4 4M10.5 4l4 4-4 4"/></svg></button>' +
+      '<div class="vun-info" role="status">No Data</div>' +
+      '<pre class="vun-codigo" hidden></pre>';
+    var q = function (c) { return el.querySelector('.vun-' + c); };
+    var elCol = q('col'), elInfo = q('info'), elBtCod = q('cod'), elCodigo = q('codigo');
+
+    var dados = null, resultado = [], colsAtuais = '';
+    var col = colInicial === undefined || colInicial === null ? null : String(colInicial);
+    var nomeArr = 'arr';
+
+    function atualizarCodigo() {
+      if (!elCodigo.hidden) elCodigo.textContent = dados ? 'unique(' + nomeArr + ', ' + JSON.stringify(col) + ')' : '// ' + elInfo.textContent;
+    }
+    elBtCod.addEventListener('click', function () {
+      elCodigo.hidden = !elCodigo.hidden;
+      elBtCod.classList.toggle('on', !elCodigo.hidden);
+      atualizarCodigo();
+    });
+
+    function semTabela(msg) {
+      dados = null; resultado = []; colsAtuais = '';
+      elCol.textContent = '';
+      elCol.disabled = true;
+      elInfo.textContent = msg;
+      atualizarCodigo();
+    }
+    function receber(d) {
+      if (d === undefined || d === null || (Array.isArray(d) && !d.length)) return semTabela('No Data');
+      var cols = colunasVbl(d);
+      if (!cols) return semTabela('Wrong Data Format');
+      dados = d;
+      if (cols.indexOf(col) === -1) col = cols[0]; // a coluna escolhida continua valendo se ainda existir
+      var assinatura = JSON.stringify(cols);
+      if (assinatura !== colsAtuais) { // só refaz a lista se as colunas mudaram
+        colsAtuais = assinatura;
+        elCol.textContent = '';
+        cols.forEach(function (c) { elCol.add(new Option(c, c)); });
+      }
+      elCol.value = col;
+      elCol.disabled = false;
+      resultado = unique(dados, col);
+      elInfo.textContent = resultado.length + (resultado.length === 1 ? ' valor único' : ' valores únicos') +
+        ' em ' + dados.length + (dados.length === 1 ? ' linha' : ' linhas');
+      atualizarCodigo();
+    }
+    // trocar a coluna muda o valor da variável: reexecuta o notebook
+    elCol.addEventListener('change', function () { col = elCol.value; reexecutar(); });
+
+    return {
+      el: el,
+      receber: receber,
+      nomear: function (n) { nomeArr = n; },
+      resultado: function () { return dados ? resultado : []; }
+    };
+  }
+
+  function vunique(dados, coluna) {
+    // também aceita Inputs.vunique("coluna"), sem dados: a interface mostra "No Data"
+    if (typeof dados === 'string' && arguments.length === 1) {
+      console.warn('Inputs.vunique: faltam os dados. Use Inputs.vunique(dados, ' + JSON.stringify(dados) + ').');
+      coluna = dados; dados = undefined;
+    }
+    var c = chave('vunique');
+    // se a coluna escrita na célula mudar, a interface recomeça com ela
+    var assinatura = JSON.stringify([coluna == null ? null : String(coluna)]);
+    var st = estados[c.chave];
+    if (!st || st.assinatura !== assinatura) {
+      st = estados[c.chave] = criarVunique(coluna);
+      st.assinatura = assinatura;
+    }
+    st.nomear(argumento(c.celula, 'vunique', c.n));
+    st.receber(dados);
+    montar(c.celula, st.el);
+    return st.resultado();
+  }
+
+  // =============================================================================================
+  // Inputs.valphabetic(dados, coluna)
+  //   Versão de célula do bloco valphabetic do Canvas Infinito (alphabetic da DataT, versão
+  //   corrigida). Mostra um select com as colunas e devolve as mesmas linhas, ordenadas pela coluna
+  //   escolhida em ordem crescente. Trocar a coluna reexecuta o notebook.
+  //     dados   array de objetos; as linhas não precisam ter todas os mesmos elementos
+  //     coluna  coluna inicial; se não existir nos dados, vale a primeira
+  //   Ordem numérica se todos os valores preenchidos forem números (ou textos numéricos); senão,
+  //   alfabética em português, sem diferenciar maiúsculas nem acentos, com números dentro do texto
+  //   em ordem natural ("Mesa 7" antes de "Mesa 12"). Vazios vão para o fim; valores iguais mantêm
+  //   a ordem em que chegaram. Os dados originais não são alterados. Sem dados válidos, devolve [].
+  // =============================================================================================
+
+  var CSS_VAB =
+    '.vab{display:grid;grid-template-columns:minmax(0,1fr) 28px;gap:8px;padding:6px 0;max-width:640px;' +
+      'color:var(--theme-text,#242424);font:12px/14px ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}' +
+    '.vab [hidden]{display:none!important}' +
+    '.vab select,.vab button{width:100%;height:28px;margin:0;padding:0 6px;font:inherit;color:var(--theme-text,#242424);' +
+      'background:var(--theme-bg,#fff);border:1px solid var(--theme-text,#242424);border-radius:0;box-sizing:border-box}' +
+    '.vab select:disabled{opacity:.4}' +
+    '.vab .vab-cod{padding:0;display:flex;align-items:center;justify-content:center;cursor:pointer;background:transparent;' +
+      'color:var(--theme-muted,#888);border-color:var(--theme-line,#ddd)}' +
+    '.vab .vab-cod:hover,.vab .vab-cod.on{color:var(--theme-text,#242424);border-color:var(--theme-text,#242424)}' +
+    '.vab-info{grid-column:1/-1;line-height:16px;color:var(--theme-muted,#888);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+    '.vab-codigo{grid-column:1/-1;margin:0;padding:6px 8px;border-left:2px solid var(--theme-line,#ddd);color:var(--theme-text,#242424);' +
+      'font:12px/18px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;user-select:text;-webkit-user-select:text}';
+
+  function injetarCSSVab() {
+    if (document.getElementById('vab-css')) return;
+    var s = document.createElement('style');
+    s.id = 'vab-css'; s.textContent = CSS_VAB;
+    document.head.appendChild(s);
+  }
+
+  // ---- cópia corrigida da alphabetic() da DataT, para funcionar também sem ela ----
+  const alphabetic = function (arr, crit) {
+    const vazio = (v) => v === "" || v === null || v === undefined;
+    const numero = (v) =>
+      typeof v === "number" ? Number.isFinite(v)
+        : typeof v === "string" && /^\s*[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?\s*$/i.test(v);
+
+    const preenchidos = arr.map((linha) => linha[crit]).filter((v) => !vazio(v));
+    const numerica = preenchidos.length > 0 && preenchidos.every(numero);
+    const texto = new Intl.Collator("pt-BR", { numeric: true, sensitivity: "base" });
+
+    // sort() mantém a ordem original entre valores iguais
+    return arr.slice().sort(function (a, b) {
+      const x = a[crit], y = b[crit];
+      if (vazio(x) || vazio(y)) return vazio(x) - vazio(y); // vazios no fim
+      return numerica ? Number(x) - Number(y) : texto.compare(String(x), String(y));
+    });
+  };
+
+  // a coluna tem só números (ordem numérica) ou não (ordem alfabética)?
+  function numericaVab(d, c) {
+    var p = d.map(function (r) { return r[c]; }).filter(function (v) { return v !== '' && v !== null && v !== undefined; });
+    return p.length > 0 && p.every(function (v) {
+      return typeof v === 'number' ? isFinite(v) : typeof v === 'string' && /^\s*[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?\s*$/i.test(v);
+    });
+  }
+
+  // ---- uma interface valphabetic (vive entre execuções do notebook) ----
+  function criarValphabetic(colInicial) {
+    injetarCSSVab();
+    var el = document.createElement('div');
+    el.className = 'vab';
+    el.innerHTML =
+      '<select class="vab-col" aria-label="Coluna" disabled></select>' +
+      '<button type="button" class="vab-cod" title="Mostrar a chamada equivalente na DataT">' +
+        '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" ' +
+        'stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 4 1.5 8l4 4M10.5 4l4 4-4 4"/></svg></button>' +
+      '<div class="vab-info" role="status">No Data</div>' +
+      '<pre class="vab-codigo" hidden></pre>';
+    var q = function (c) { return el.querySelector('.vab-' + c); };
+    var elCol = q('col'), elInfo = q('info'), elBtCod = q('cod'), elCodigo = q('codigo');
+
+    var dados = null, resultado = [], colsAtuais = '';
+    var col = colInicial === undefined || colInicial === null ? null : String(colInicial);
+    var nomeArr = 'arr';
+
+    function atualizarCodigo() {
+      if (!elCodigo.hidden) elCodigo.textContent = dados ? 'alphabetic(' + nomeArr + ', ' + JSON.stringify(col) + ')' : '// ' + elInfo.textContent;
+    }
+    elBtCod.addEventListener('click', function () {
+      elCodigo.hidden = !elCodigo.hidden;
+      elBtCod.classList.toggle('on', !elCodigo.hidden);
+      atualizarCodigo();
+    });
+
+    function semTabela(msg) {
+      dados = null; resultado = []; colsAtuais = '';
+      elCol.textContent = '';
+      elCol.disabled = true;
+      elInfo.textContent = msg;
+      atualizarCodigo();
+    }
+    function receber(d) {
+      if (d === undefined || d === null || (Array.isArray(d) && !d.length)) return semTabela('No Data');
+      var cols = colunasVbl(d);
+      if (!cols) return semTabela('Wrong Data Format');
+      dados = d;
+      if (cols.indexOf(col) === -1) col = cols[0]; // a coluna escolhida continua valendo se ainda existir
+      var assinatura = JSON.stringify(cols);
+      if (assinatura !== colsAtuais) { // só refaz a lista se as colunas mudaram
+        colsAtuais = assinatura;
+        elCol.textContent = '';
+        cols.forEach(function (c) { elCol.add(new Option(c, c)); });
+      }
+      elCol.value = col;
+      elCol.disabled = false;
+      resultado = alphabetic(dados, col);
+      elInfo.textContent = resultado.length + (resultado.length === 1 ? ' linha' : ' linhas') +
+        ' · ordem ' + (numericaVab(dados, col) ? 'numérica' : 'alfabética');
+      atualizarCodigo();
+    }
+    // trocar a coluna muda o valor da variável: reexecuta o notebook
+    elCol.addEventListener('change', function () { col = elCol.value; reexecutar(); });
+
+    return {
+      el: el,
+      receber: receber,
+      nomear: function (n) { nomeArr = n; },
+      resultado: function () { return dados ? resultado : []; }
+    };
+  }
+
+  function valphabetic(dados, coluna) {
+    // também aceita Inputs.valphabetic("coluna"), sem dados: a interface mostra "No Data"
+    if (typeof dados === 'string' && arguments.length === 1) {
+      console.warn('Inputs.valphabetic: faltam os dados. Use Inputs.valphabetic(dados, ' + JSON.stringify(dados) + ').');
+      coluna = dados; dados = undefined;
+    }
+    var c = chave('valphabetic');
+    // se a coluna escrita na célula mudar, a interface recomeça com ela
+    var assinatura = JSON.stringify([coluna == null ? null : String(coluna)]);
+    var st = estados[c.chave];
+    if (!st || st.assinatura !== assinatura) {
+      st = estados[c.chave] = criarValphabetic(coluna);
+      st.assinatura = assinatura;
+    }
+    st.nomear(argumento(c.celula, 'valphabetic', c.n));
+    st.receber(dados);
+    montar(c.celula, st.el);
+    return st.resultado();
+  }
+
+  // =============================================================================================
+  // Inputs.vshuffle(maxvalue, listsize)  ou  Inputs.vshuffle(dados, maxvalue, listsize)
+  //   Versão de célula do bloco vshuffle do Canvas Infinito (shuffle da DataT, versão corrigida).
+  //   Sem dados, devolve uma lista de listsize números inteiros diferentes, de 0 a maxvalue - 1, em
+  //   ordem aleatória. Com um array (uma tabela, por exemplo), usa essa lista para embaralhar as
+  //   linhas, e os dois campos passam a valer o número de linhas (os valores da chamada valem para
+  //   a primeira tabela). Com uma tabela:
+  //     listsize menor que o número de linhas  -> amostra aleatória, sem repetir linhas
+  //     maxvalue menor que o número de linhas  -> sorteia só entre as primeiras maxvalue linhas
+  //   O sorteio fica guardado entre as execuções do notebook: só sorteia de novo ao mudar os campos
+  //   (na pausa da digitação ou com Enter), no botão ↻ ou quando o número de linhas muda — mexer em
+  //   outra célula não troca a ordem. Com problema nos campos, devolve [].
+  // =============================================================================================
+
+  var PAUSA_VSH = 300;   // ms sem digitar antes de sortear
+  var LIMITE_VSH = 1e6;  // listsize máximo (listas maiores travariam a página)
+
+  var CSS_VSH =
+    '.vsh{display:grid;grid-template-columns:minmax(0,1fr) 28px 28px;gap:8px;padding:6px 0;max-width:640px;' +
+      'color:var(--theme-text,#242424);font:12px/14px ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}' +
+    '.vsh [hidden]{display:none!important}' +
+    '.vsh label{grid-column:1/-1;display:grid;grid-template-columns:64px minmax(0,1fr);align-items:center;gap:8px;color:var(--theme-muted,#888)}' +
+    '.vsh input{width:100%;height:28px;margin:0;padding:0 6px;font:inherit;font-variant-numeric:tabular-nums;color:var(--theme-text,#242424);' +
+      'background:var(--theme-bg,#fff);border:1px solid var(--theme-text,#242424);border-radius:0;box-sizing:border-box}' +
+    '.vsh hr{grid-column:1/-1;width:100%;height:0;margin:1px 0;border:0;border-top:1px solid var(--theme-line,#ddd)}' +
+    '.vsh-info{align-self:center;line-height:16px;color:var(--theme-muted,#888);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+    '.vsh button{width:28px;height:28px;margin:0;padding:0;display:flex;align-items:center;justify-content:center;cursor:pointer;' +
+      'font:14px/1 inherit;background:transparent;color:var(--theme-muted,#888);border:1px solid var(--theme-line,#ddd);border-radius:0;box-sizing:border-box}' +
+    '.vsh button:hover,.vsh button.on{color:var(--theme-text,#242424);border-color:var(--theme-text,#242424)}' +
+    '.vsh-codigo{grid-column:1/-1;margin:0;padding:6px 8px;border-left:2px solid var(--theme-line,#ddd);color:var(--theme-text,#242424);' +
+      'font:12px/18px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre;overflow-x:auto;user-select:text;-webkit-user-select:text}';
+
+  function injetarCSSVsh() {
+    if (document.getElementById('vsh-css')) return;
+    var s = document.createElement('style');
+    s.id = 'vsh-css'; s.textContent = CSS_VSH;
+    document.head.appendChild(s);
+  }
+
+  // ---- cópia corrigida da shuffle() da DataT, para funcionar também sem ela ----
+  // Sorteia cada número uma vez só (Fisher-Yates, guardando apenas as posições trocadas) e recusa
+  // listsize > maxvalue.
+  const shuffle = function (maxvalue, listsize) {
+    maxvalue = Math.floor(maxvalue);
+    if (!(listsize <= maxvalue)) throw new RangeError("shuffle: listsize não pode ser maior que maxvalue");
+    let trocas = new Map();
+    let lista = [];
+    for (let i = 0; i < listsize; i++) {
+      let j = i + Math.floor(Math.random() * (maxvalue - i));
+      let vi = trocas.has(i) ? trocas.get(i) : i;
+      let vj = trocas.has(j) ? trocas.get(j) : j;
+      trocas.set(j, vi);
+      lista.push(vj);
+    }
+    return lista;
+  };
+
+  function inteiroVsh(t) { // texto do campo -> inteiro não negativo, ou null
+    t = String(t).trim();
+    return /^\d+$/.test(t) ? Number(t) : null;
+  }
+
+  // ---- uma interface vshuffle (vive entre execuções do notebook) ----
+  function criarVshuffle(maxInicial, tamInicial) {
+    injetarCSSVsh();
+    var el = document.createElement('div');
+    el.className = 'vsh';
+    el.innerHTML =
+      '<label>maxvalue<input type="text" inputmode="numeric" class="vsh-max" spellcheck="false" autocomplete="off"></label>' +
+      '<hr>' +
+      '<label>listsize<input type="text" inputmode="numeric" class="vsh-tam" spellcheck="false" autocomplete="off"></label>' +
+      '<div class="vsh-info" role="status"></div>' +
+      '<button type="button" class="vsh-novo" title="Sortear de novo">↻</button>' +
+      '<button type="button" class="vsh-cod" title="Mostrar o código: a chamada equivalente na DataT">' +
+        '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" ' +
+        'stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 4 1.5 8l4 4M10.5 4l4 4-4 4"/></svg></button>' +
+      '<pre class="vsh-codigo" hidden></pre>';
+    var q = function (c) { return el.querySelector('.vsh-' + c); };
+    var elMax = q('max'), elTam = q('tam'), elInfo = q('info'), elNovo = q('novo'), elBtCod = q('cod'), elCodigo = q('codigo');
+    var dado = function (v) { return v === undefined || v === null ? '' : String(v); };
+    elMax.value = dado(maxInicial);
+    elTam.value = dado(tamInicial);
+
+    var linhas = null;        // array recebida; null = sem entrada
+    var tamanhoAntes = -1;    // número de linhas da última array recebida
+    var primeira = true;      // a primeira array respeita os valores passados na chamada
+    var lista = null;         // sorteio guardado; null = sortear na próxima execução
+    var sorteada = '';        // campos usados no sorteio guardado
+    var resultado = [], espera = 0, nomeArr = 'arr';
+
+    function problema(mx, tm) {
+      if (mx === null || tm === null) return elMax.value.trim() === '' && elTam.value.trim() === '' ? 'No Data' : 'Invalid Values';
+      if (tm > mx) return 'listsize > maxvalue';
+      if (linhas && mx > linhas.length) return 'maxvalue > ' + linhas.length + ' linhas';
+      if (tm > LIMITE_VSH) return 'listsize > ' + LIMITE_VSH;
+      return null;
+    }
+
+    // ---- código equivalente na DataT ----
+    function codigo() {
+      var mx = inteiroVsh(elMax.value), tm = inteiroVsh(elTam.value);
+      var c = 'let list = shuffle(' + (mx === null ? 'maxvalue' : mx) + ', ' + (tm === null ? 'listsize' : tm) + ');';
+      if (!linhas) return c;
+      return c + '\nlet newarr = [];\nfor (let i = 0; i < list.length; i++) {\n  newarr[i] = ' + nomeArr + '[list[i]];\n}';
+    }
+    function atualizarCodigo() { if (!elCodigo.hidden) elCodigo.textContent = codigo(); }
+    elBtCod.addEventListener('click', function () {
+      elCodigo.hidden = !elCodigo.hidden;
+      elBtCod.classList.toggle('on', !elCodigo.hidden);
+      atualizarCodigo();
+    });
+
+    // ---- mudanças na interface: sorteia de novo e reexecuta o notebook ----
+    function sortearDeNovo() {
+      clearTimeout(espera); espera = 0;
+      lista = null;
+      reexecutar();
+    }
+    [elMax, elTam].forEach(function (c) {
+      c.addEventListener('input', function () { clearTimeout(espera); espera = setTimeout(sortearDeNovo, PAUSA_VSH); });
+      c.addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.isComposing) sortearDeNovo(); });
+    });
+    elNovo.addEventListener('click', sortearDeNovo);
+
+    // ---- execução do notebook ----
+    function receber(d) {
+      if (d === undefined || d === null || (Array.isArray(d) && !d.length)) {
+        // sem entrada (ou entrada vazia): só a lista de números
+        if (linhas) lista = null;
+        linhas = null; tamanhoAntes = -1;
+      } else if (!Array.isArray(d)) {
+        linhas = null; lista = null; resultado = [];
+        elInfo.textContent = 'Wrong Data Format';
+        atualizarCodigo();
+        return;
+      } else {
+        linhas = d;
+        if (d.length !== tamanhoAntes) {
+          // os campos vão para o número de linhas; na primeira tabela, valem os valores da chamada
+          if (!(primeira && maxInicial !== undefined && maxInicial !== null)) elMax.value = d.length;
+          if (!(primeira && tamInicial !== undefined && tamInicial !== null)) elTam.value = d.length;
+          tamanhoAntes = d.length;
+          lista = null;
+        }
+        primeira = false;
+      }
+
+      var mx = inteiroVsh(elMax.value), tm = inteiroVsh(elTam.value), msg = problema(mx, tm);
+      atualizarCodigo();
+      if (msg) { elInfo.textContent = msg; lista = null; resultado = []; return; }
+      if (!lista || sorteada !== mx + ',' + tm) { // só sorteia quando precisa
+        lista = shuffle(mx, tm);
+        sorteada = mx + ',' + tm;
+      }
+      resultado = linhas ? lista.map(function (i) { return linhas[i]; }) : lista.slice();
+      elInfo.textContent = linhas
+        ? resultado.length + ' de ' + linhas.length + (linhas.length === 1 ? ' linha' : ' linhas') + ', em ordem aleatória'
+        : resultado.length + (resultado.length === 1 ? ' número' : ' números') + ' de 0 a ' + (mx - 1) + ', sem repetir';
+    }
+
+    return {
+      el: el,
+      receber: receber,
+      nomear: function (n) { nomeArr = n; },
+      resultado: function () { return resultado; }
+    };
+  }
+
+  function vshuffle(a, b, c) {
+    // Inputs.vshuffle(maxvalue, listsize) gera números; Inputs.vshuffle(dados, maxvalue, listsize)
+    // embaralha os dados
+    var dados, maxvalue, listsize;
+    if (Array.isArray(a) || ((a === undefined || a === null) && arguments.length === 3)) { dados = a; maxvalue = b; listsize = c; }
+    else { dados = undefined; maxvalue = a; listsize = b; }
+    var k = chave('vshuffle');
+    // se os argumentos escritos na célula mudarem, a interface recomeça com eles
+    var assinatura = JSON.stringify([maxvalue == null ? null : String(maxvalue), listsize == null ? null : String(listsize)]);
+    var st = estados[k.chave];
+    if (!st || st.assinatura !== assinatura) {
+      st = estados[k.chave] = criarVshuffle(maxvalue, listsize);
+      st.assinatura = assinatura;
+    }
+    st.nomear(argumento(k.celula, 'vshuffle', k.n));
+    st.receber(dados);
+    montar(k.celula, st.el);
+    return st.resultado();
+  }
+
   window.Inputs = Object.assign(window.Inputs || {}, {
     vbtwfilter: vbtwfilter, vexport: vexport, vselect: vselect, vbfilter: vbfilter, vcfilter: vcfilter,
-    vrescale: vrescale
+    vrescale: vrescale, vunique: vunique, valphabetic: valphabetic, vshuffle: vshuffle
   });
 })();
 </script>
