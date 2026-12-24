@@ -4254,6 +4254,7 @@ https://omnicode.vercel.app/clr?theme=gruvbox&bgcolor=${getcssv("--bg")}&gutcolo
   };
 })();
 
+
 //
 // -- BLOCO VISUAL: RESCALE --------------------------------------------------------------
 //
@@ -4277,7 +4278,8 @@ https://omnicode.vercel.app/clr?theme=gruvbox&bgcolor=${getcssv("--bg")}&gutcolo
 //
 // Entrada e saída:
 //   um número              -> o número convertido; o gráfico mostra o valor e o resultado
-//   array de números       -> array com cada número convertido
+//   array de números       -> array com cada número convertido; propriedades com nome do array
+//                             (rótulos, como na saída do vsliders) também são convertidas
 //   array de objetos       -> as mesmas linhas, com a coluna escolhida convertida
 // Valores vazios ("", null, undefined) passam como estão. Texto numérico ("12.5") é convertido e sai
 // como número. Qualquer outro valor dá "Wrong Data Format"; referências de origem iguais, "Invalid Scale".
@@ -4408,6 +4410,8 @@ https://omnicode.vercel.app/clr?theme=gruvbox&bgcolor=${getcssv("--bg")}&gutcolo
 
     function escalaValida() { return refs[0][0] !== refs[0][1]; }
     function conv() { return rescale(refs[0], refs[1]); }
+    // propriedades com nome de um array (rótulos), na ordem
+    function rotulos() { return Object.keys(dado).filter(function (k) { return !/^(0|[1-9]\d*)$/.test(k); }); }
     function dadoValido() {
       if (tipo === 'numero') return true;
       if (tipo === 'lista') return dado.every(serve);
@@ -4504,6 +4508,7 @@ https://omnicode.vercel.app/clr?theme=gruvbox&bgcolor=${getcssv("--bg")}&gutcolo
         elInfo.textContent = texto(num(dado)) + ' → ' + texto(r);
       } else if (tipo === 'lista') {
         r = dado.map(function (v) { return vazio(v) ? v : f(num(v)); });
+        rotulos().forEach(function (k) { var v = dado[k]; r[k] = serve(v) && !vazio(v) ? f(num(v)) : v; });
         elInfo.textContent = r.length + (r.length === 1 ? ' valor' : ' valores');
       } else {
         r = dado.map(function (linha) {
@@ -4593,7 +4598,8 @@ https://omnicode.vercel.app/clr?theme=gruvbox&bgcolor=${getcssv("--bg")}&gutcolo
       if (!escalaValida() || tipo === 'vazio' || !dadoValido()) return c;
       if (tipo === 'numero') return c + '\nlet result = conv(n);';
       var lp = '\nlet newarr = [];\nfor (let i = 0; i < arr.length; i++) {\n';
-      if (tipo === 'lista') return c + lp + '  newarr[i] = arr[i] === "" || arr[i] == null ? arr[i] : conv(arr[i]);\n}';
+      if (tipo === 'lista') return c + lp + '  newarr[i] = arr[i] === "" || arr[i] == null ? arr[i] : conv(arr[i]);\n}' +
+        (rotulos().length ? '\n// rótulos guardados como propriedades do array\nfor (let k in arr) {\n  if (isNaN(k)) newarr[k] = conv(arr[k]);\n}' : '');
       var v = 'arr[i][' + JSON.stringify(col) + ']';
       return c + lp + '  newarr[i] = Object.assign({}, arr[i]);\n' +
         '  if (' + v + ' !== "" && ' + v + ' != undefined) newarr[i][' + JSON.stringify(col) + '] = conv(' + v + ');\n}';
@@ -5396,16 +5402,20 @@ https://omnicode.vercel.app/clr?theme=gruvbox&bgcolor=${getcssv("--bg")}&gutcolo
 // Uso:  vsliders(titulo, valores, w, h, x, y)      (todos opcionais; null = padrão)
 //
 //       titulo      título da janela; sem ele: "sliders 1", "sliders 2"...
-//       valores     valores iniciais: um array, um sliders por posição, ou um objeto, em que as
+//       valores     valores iniciais: um array, um slider por posição (com rótulos, se o array os
+//                   tiver como propriedades, como a saída deste bloco), ou um objeto, em que as
 //                   chaves viram os rótulos; sem ele: um slider em 0
 //       w, h, x, y  tamanho e posição, como em rundoc()
 //
 //       Ex.:  vsliders(null, [20, 50, 80])
 //             vsliders("Equalizador", { graves: 30, médios: 50, agudos: 70 })
 //
-// Saída:    sem nenhum rótulo, um array: [20, 50, 80]. Com algum rótulo, um objeto em que cada
-//           slider usa o rótulo como chave, ou a posição quando não tem rótulo:
-//           { graves: 30, 1: 50, agudos: 70 }. Rótulos repetidos ganham " 2", " 3"... na saída.
+// Saída:    sempre um array, com os valores na ordem dos sliders: [30, 50, 70]. Os sliders com
+//           rótulo também viram propriedades desse array, como numa array associativa:
+//           arr[0] e arr.graves valem 30. arr.length, for...of, map() etc. continuam vendo só os
+//           valores, em ordem. Rótulos repetidos ganham " 2", " 3"...; rótulos que são só
+//           algarismos não viram propriedade, porque se confundiriam com as posições.
+//           (JSON.stringify mostra só os valores; os rótulos passam entre as janelas normalmente.)
 //           Envia a cada mudança: arrastar, digitar um rótulo, criar ou remover um slider.
 // Entrada:  um array ou um objeto, como em valores (um número sozinho vira um slider). Se a
 //           quantidade ou os rótulos mudarem, os sliders são refeitos; senão, só se movem.
@@ -5485,13 +5495,26 @@ https://omnicode.vercel.app/clr?theme=gruvbox&bgcolor=${getcssv("--bg")}&gutcolo
     if (v === '' || v === null || v === undefined) return 0;
     return NaN;
   }
+  function posicao(k) { return /^(0|[1-9]\d*)$/.test(k); } // chave que é uma posição de array
   function limitar(v) { return Math.max(0, Math.min(100, v)); }
   function texto(v) { return String(Number(v.toPrecision(12))); }
   // array, objeto ou número -> [{rotulo, valor}], ou null se o formato não servir
   function lerValores(d) {
     var lista;
     if (typeof d === 'number' || typeof d === 'string') lista = [{ rotulo: '', valor: d }];
-    else if (Array.isArray(d)) lista = d.map(function (v) { return { rotulo: '', valor: v }; });
+    else if (Array.isArray(d)) {
+      lista = Array.from(d, function (v) { return { rotulo: '', valor: v }; });
+      // rótulos guardados como propriedades do array, na ordem dos sliders (a saída deste bloco)
+      var nomes = Object.keys(d).filter(function (k) { return !posicao(k); });
+      if (nomes.length === lista.length) nomes.forEach(function (k, i) { lista[i].rotulo = k; });
+      else {
+        // só alguns sliders têm rótulo: cada rótulo vai para a próxima posição com o mesmo valor
+        var n = 0;
+        lista.forEach(function (it, i) {
+          if (n < nomes.length && d[nomes[n]] === d[i] && nomes.length - n <= lista.length - i) it.rotulo = nomes[n++];
+        });
+      }
+    }
     else if (d && typeof d === 'object') lista = Object.keys(d).map(function (k) { return { rotulo: /^\d+$/.test(k) ? '' : k, valor: d[k] }; });
     else return null;
     for (var i = 0; i < lista.length; i++) {
@@ -5515,15 +5538,15 @@ https://omnicode.vercel.app/clr?theme=gruvbox&bgcolor=${getcssv("--bg")}&gutcolo
     var quadro = 0, arrasto = null;
 
     // ---- saída ----
-    function saidaAtual() {
-      if (!sliders.some(function (s) { return s.rotulo.trim(); })) return sliders.map(function (s) { return s.valor; });
-      var o = {};
-      sliders.forEach(function (s, i) {
-        var base = s.rotulo.trim() || String(i), k = base, n = 1;
-        while (Object.prototype.hasOwnProperty.call(o, k)) k = base + ' ' + (++n); // rótulo repetido
-        o[k] = s.valor;
+    function saidaAtual() { // array com os valores em ordem; os rótulos viram propriedades dele
+      var arr = sliders.map(function (s) { return s.valor; });
+      sliders.forEach(function (s) {
+        var base = s.rotulo.trim(), k = base, n = 1;
+        if (!base || posicao(base)) return;
+        while (Object.prototype.hasOwnProperty.call(arr, k)) k = base + ' ' + (++n); // rótulo repetido
+        arr[k] = s.valor;
       });
-      return o;
+      return arr;
     }
     function enviar() {
       if (quadro) { cancelAnimationFrame(quadro); quadro = 0; }
