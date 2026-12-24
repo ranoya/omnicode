@@ -3438,6 +3438,10 @@ display(quadrados);`,
    * O notebook faz isso automaticamente.
    */
 
+  // sketches p5 em execução: são parados a cada nova execução do notebook (senão o draw() dos
+  // sketches antigos continuaria rodando fora da página, com os valores antigos)
+  const p5Instances = [];
+
   function prepareP5Output(cell) {
     const id = "p5-output-" + cell.id;
     cell.output = [{
@@ -3446,7 +3450,7 @@ display(quadrados);`,
     }];
   }
 
-  function executeP5(cell) {
+  function executeP5(cell, scope) {
     prepareP5Output(cell);
 
     /*
@@ -3461,7 +3465,7 @@ display(quadrados);`,
       if (!host) return;
 
       try {
-        new p5(p => {
+        p5Instances.push(new p5(p => {
           /*
            * createCanvas é encapsulado para que seu resultado seja
            * automaticamente associado ao bloco da célula.
@@ -3547,18 +3551,27 @@ display(quadrados);`,
           /*
            * `with (p)` permite que createCanvas, ellipse, rect,
            * background etc. continuem sendo escritos da forma habitual.
+           *
+           * `with (__scope)`, por fora, dá ao sketch acesso às variáveis
+           * declaradas nas células JavaScript/TypeScript (o mesmo estado
+           * compartilhado que elas usam). Por ser o de fora, o p5 tem
+           * prioridade: uma variável chamada width, por exemplo, continua
+           * sendo a do p5. O draw() lê o valor atual a cada quadro.
            */
           const runner = new AsyncFunction(
             "p",
+            "__scope",
             `
-              with (p) {
-                ${code}
+              with (__scope) {
+                with (p) {
+                  ${code}
+                }
               }
             `
           );
 
-          runner(p);
-        });
+          runner(p, scope || Object.create(null));
+        }));
       } catch (error) {
         cell.output = [{
           __error: error
@@ -3650,6 +3663,9 @@ display(quadrados);`,
     const target = cells[targetIndex];
 
     // Primeiro destrói outputs/canvases anteriores.
+    p5Instances.splice(0).forEach(instance => {
+      try { instance.remove(); } catch {}
+    });
     cells.forEach(cell => {
       cell.output = [];
     });
@@ -3744,7 +3760,7 @@ display(quadrados);`,
         }
 
         if (cell.type === "p5") {
-          executeP5(cell);
+          executeP5(cell, scope); // o sketch enxerga as variáveis das células JS/TS
           continue;
         }
 
@@ -4420,8 +4436,9 @@ window.displayhtml = html => console.log(String(html ?? ""));
             .replace(/\\bwindowWidth\\b/g, String(Math.max(1, host.clientWidth || root.clientWidth || 1)))
             .replace(/\\bwindowHeight\\b/g, "550");
           const AsyncFunction = Object.getPrototypeOf(async function(){}).constructor;
-          const runner = new AsyncFunction("p", "with (p) { " + source + " }");
-          runner(p);
+          // o sketch enxerga as variáveis das células JS/TS; o p5 tem prioridade
+          const runner = new AsyncFunction("p", "__scope", "with (__scope) { with (p) { " + source + " } }");
+          runner(p, scope);
         });
         return;
       }
