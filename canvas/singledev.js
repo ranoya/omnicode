@@ -5385,3 +5385,310 @@ https://omnicode.vercel.app/clr?theme=gruvbox&bgcolor=${getcssv("--bg")}&gutcolo
     return win;
   };
 })();
+
+//
+// -- BLOCO VISUAL: SLIDERS --------------------------------------------------------------
+//
+// Bloco do Canvas Infinito com um conjunto de sliders verticais, de 0 a 100, lado a lado. Cada
+// slider tem um rótulo opcional (barra de cima) e um valor independente; os valores saem por dataout
+// e também podem chegar por datain, movendo os sliders.
+//
+// Uso:  vsliders(titulo, valores, w, h, x, y)      (todos opcionais; null = padrão)
+//
+//       titulo      título da janela; sem ele: "sliders 1", "sliders 2"...
+//       valores     valores iniciais: um array, um sliders por posição, ou um objeto, em que as
+//                   chaves viram os rótulos; sem ele: um slider em 0
+//       w, h, x, y  tamanho e posição, como em rundoc()
+//
+//       Ex.:  vsliders(null, [20, 50, 80])
+//             vsliders("Equalizador", { graves: 30, médios: 50, agudos: 70 })
+//
+// Saída:    sem nenhum rótulo, um array: [20, 50, 80]. Com algum rótulo, um objeto em que cada
+//           slider usa o rótulo como chave, ou a posição quando não tem rótulo:
+//           { graves: 30, 1: 50, agudos: 70 }. Rótulos repetidos ganham " 2", " 3"... na saída.
+//           Envia a cada mudança: arrastar, digitar um rótulo, criar ou remover um slider.
+// Entrada:  um array ou um objeto, como em valores (um número sozinho vira um slider). Se a
+//           quantidade ou os rótulos mudarem, os sliders são refeitos; senão, só se movem.
+//           Valores fora de 0 a 100 são limitados à faixa; vazios contam como 0.
+//
+// No slider: arrastar o botão (ou clicar na trilha); com o slider em foco, as setas mudam de 1 em 1,
+// Page Up / Page Down de 10 em 10, Home e End vão a 0 e 100.
+//
+(function () {
+  'use strict';
+
+  var LARGURA = 420, ALTURA = 440; // tamanho inicial, quando nenhum é informado
+  var BARRA = 24;                  // altura da barra do rótulo
+  var VW = 116, VH = 359;          // tamanho do desenho original de um slider
+  var Y0 = 330, PASSO = 3;         // centro do botão em 0 (limiteinferior); unidades do desenho por ponto
+  var seq = 0;
+
+  var CSS =
+    '.vsd{position:absolute;inset:0;padding:8px;display:flex;flex-direction:column;gap:6px;overflow:hidden;' +
+      'color:var(--text);font-size:12px;user-select:none;-webkit-user-select:none}' +
+    '.vsd-fila{flex:1;min-height:0;display:flex;align-items:stretch;overflow-x:auto;overflow-y:hidden}' +
+    // barra de rolagem quadrada e sem setas: ::-webkit-scrollbar no Chrome, Edge e Safari; no Firefox,
+    // que não tem esses seletores, a fina do próprio navegador (sem setas). O Chrome ignora os seletores
+    // ::-webkit-scrollbar quando scrollbar-color ou scrollbar-width valem outra coisa que auto, e o
+    // canvas define as duas no .win-body (e scrollbar-color é herdada); por isso elas voltam a auto aqui.
+    '.vsd-fila{scrollbar-width:auto;scrollbar-color:auto}' +
+    '.vsd-fila::-webkit-scrollbar{height:8px;background:transparent}' +
+    '.vsd-fila::-webkit-scrollbar-thumb{background:var(--muted);border-radius:0}' +
+    '.vsd-fila::-webkit-scrollbar-thumb:hover{background:var(--text)}' +
+    '.vsd-fila::-webkit-scrollbar-track{background:transparent;border-top:1px solid var(--win-border)}' +
+    '.vsd-fila::-webkit-scrollbar-button{display:none;width:0;height:0}' +
+    '@supports not selector(::-webkit-scrollbar){.vsd-fila{scrollbar-width:thin;scrollbar-color:var(--muted) transparent}}' +
+    '.vsd-col{flex:none;display:flex;flex-direction:column}' +
+    '.vsd-barra{flex:none;height:' + BARRA + 'px;display:flex;align-items:center;gap:2px;padding-right:6px}' +
+    '.vsd-rot{flex:1;min-width:0;height:20px;padding:0 4px;font:inherit;color:var(--text);background:transparent;' +
+      'border:1px solid transparent;border-radius:0;outline:none;user-select:text;-webkit-user-select:text}' +
+    '.vsd-rot::placeholder{color:var(--muted);opacity:1}' +
+    '.vsd-rot:hover{border-bottom-color:var(--muted)}' +
+    '.vsd-rot:focus{border-color:var(--text);background:var(--win-bg)}' +
+    '.vsd button{flex:none;display:flex;align-items:center;justify-content:center;padding:0;font:inherit;color:var(--muted);' +
+      'background:transparent;border:0;cursor:pointer}' +
+    '.vsd button:hover{color:var(--text)}' +
+    '.vsd-x{width:18px;height:18px;font-size:14px}' +
+    '.vsd-mais{width:28px;height:28px;font-size:20px;border:1px solid var(--muted)!important;margin:auto 0 auto 8px}' +
+    '.vsd svg{flex:none;display:block;touch-action:none;outline:none;cursor:ns-resize}' +
+    '.vsd svg:focus-visible{outline:1px dashed var(--accent);outline-offset:-2px}' +
+    '.vsd-info{flex:none;line-height:16px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}';
+
+  function injetarCSS() {
+    if (document.getElementById('vsd-css')) return;
+    var s = document.createElement('style');
+    s.id = 'vsd-css'; s.textContent = CSS;
+    document.head.appendChild(s);
+  }
+
+  // ---- o desenho de um slider (o SVG enviado, com as cores do tema) ----
+  var FIXO = (function () {
+    var s = '<defs><clipPath id="vsd-hachura"><rect x="9" y="7" width="55" height="345"/></clipPath></defs>';
+    s += '<g clip-path="url(#vsd-hachura)" style="stroke:var(--muted);stroke-width:1">';
+    for (var y = 7 - 27; y <= 352; y += 3) s += '<line x1="64" y1="' + y + '" x2="9" y2="' + (y + 26.736) + '"/>';
+    s += '</g>';
+    s += '<rect x="114" width="2" height="359" style="fill:var(--muted)"/>';     // divisória
+    s += '<rect x="35" y="27" width="4" height="306" style="fill:var(--text)"/>'; // trilha
+    var marcas = '';
+    for (var k = 0; k <= 20; k++) { // 21 marcas, de 5 em 5 pontos: longas em 0/50/100, médias em 25/75
+      var w = k % 10 === 0 ? 26 : k % 5 === 0 ? 21 : 11;
+      marcas += '<rect x="81" y="' + (29 + k * 15) + '" width="' + w + '" height="2"/>';
+    }
+    return s + '<g style="fill:var(--muted)">' + marcas + '</g>';
+  })();
+  var BOTAO = 'M58 329.052H50.1016V330.846H58V347H15V312H58V329.052Z';
+
+  // ---- dados ----
+  function num(v) {
+    if (typeof v === 'number') return isFinite(v) ? v : NaN;
+    if (typeof v === 'string' && /^\s*[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?\s*$/i.test(v)) return parseFloat(v);
+    if (v === '' || v === null || v === undefined) return 0;
+    return NaN;
+  }
+  function limitar(v) { return Math.max(0, Math.min(100, v)); }
+  function texto(v) { return String(Number(v.toPrecision(12))); }
+  // array, objeto ou número -> [{rotulo, valor}], ou null se o formato não servir
+  function lerValores(d) {
+    var lista;
+    if (typeof d === 'number' || typeof d === 'string') lista = [{ rotulo: '', valor: d }];
+    else if (Array.isArray(d)) lista = d.map(function (v) { return { rotulo: '', valor: v }; });
+    else if (d && typeof d === 'object') lista = Object.keys(d).map(function (k) { return { rotulo: /^\d+$/.test(k) ? '' : k, valor: d[k] }; });
+    else return null;
+    for (var i = 0; i < lista.length; i++) {
+      var v = num(lista[i].valor);
+      if (isNaN(v)) return null;
+      lista[i].valor = limitar(v);
+    }
+    return lista;
+  }
+
+  window.appvsliders = function (id, params) {
+    params = params || {};
+    var el = document.getElementById(id);
+    injetarCSS();
+    el.style.position = 'relative';
+    el.innerHTML = '<div class="vsd"><div class="vsd-fila"><button class="vsd-mais" title="Novo slider" aria-label="Novo slider">+</button></div>' +
+      '<div class="vsd-info" role="status"></div></div>';
+    var fila = el.querySelector('.vsd-fila'), mais = el.querySelector('.vsd-mais'), elInfo = el.querySelector('.vsd-info');
+
+    var sliders = [];   // [{rotulo, valor, col, svg, botao, volume, numero, campo}]
+    var quadro = 0, arrasto = null;
+
+    // ---- saída ----
+    function saidaAtual() {
+      if (!sliders.some(function (s) { return s.rotulo.trim(); })) return sliders.map(function (s) { return s.valor; });
+      var o = {};
+      sliders.forEach(function (s, i) {
+        var base = s.rotulo.trim() || String(i), k = base, n = 1;
+        while (Object.prototype.hasOwnProperty.call(o, k)) k = base + ' ' + (++n); // rótulo repetido
+        o[k] = s.valor;
+      });
+      return o;
+    }
+    function enviar() {
+      if (quadro) { cancelAnimationFrame(quadro); quadro = 0; }
+      elInfo.textContent = sliders.length ? sliders.length + (sliders.length === 1 ? ' slider' : ' sliders') : 'sem sliders';
+      saida.send(saidaAtual());
+    }
+    function agendar() { if (!quadro) quadro = requestAnimationFrame(function () { quadro = 0; enviar(); }); }
+
+    // ---- desenho ----
+    function mover(s) {
+      var cy = Y0 - s.valor * PASSO;
+      s.botao.setAttribute('transform', 'translate(0 ' + (cy - 330) + ')');
+      s.volume.setAttribute('y', cy);
+      s.volume.setAttribute('height', 351 - cy);
+      s.numero.textContent = texto(s.valor);
+      s.svg.setAttribute('aria-valuenow', s.valor);
+    }
+    function dimensionar() { // os sliders acompanham a altura da janela, sem distorcer
+      var h = fila.clientHeight - BARRA;
+      if (h <= 0) return;
+      var w = h * VW / VH;
+      sliders.forEach(function (s) { s.col.style.width = w + 'px'; s.svg.style.width = w + 'px'; s.svg.style.height = h + 'px'; });
+    }
+    function criar(rotulo, valor) {
+      var s = { rotulo: rotulo || '', valor: valor || 0 };
+      s.col = document.createElement('div');
+      s.col.className = 'vsd-col';
+      s.col.innerHTML =
+        '<div class="vsd-barra"><input class="vsd-rot" placeholder="label" aria-label="Rótulo do slider" spellcheck="false" autocomplete="off">' +
+          '<button class="vsd-x" title="Remover este slider" aria-label="Remover este slider">×</button></div>' +
+        '<svg viewBox="0 0 ' + VW + ' ' + VH + '" tabindex="0" role="slider" aria-valuemin="0" aria-valuemax="100">' + FIXO +
+          '<rect class="vsd-vol" x="69" width="6" style="fill:var(--accent)"/>' +
+          '<path class="vsd-bt" d="' + BOTAO + '" style="fill:var(--accent)"/>' +
+          '<text x="82" y="350.16" style="fill:var(--text);font:bold 12px Arial,sans-serif"></text>' +
+        '</svg>';
+      s.svg = s.col.querySelector('svg');
+      s.botao = s.col.querySelector('.vsd-bt');
+      s.volume = s.col.querySelector('.vsd-vol');
+      s.numero = s.col.querySelector('text');
+      s.campo = s.col.querySelector('.vsd-rot');
+      s.campo.value = s.rotulo;
+      s.campo.addEventListener('input', function () { s.rotulo = s.campo.value; rotular(s); enviar(); });
+      s.campo.addEventListener('keydown', function (e) { if (e.key === 'Enter') s.campo.blur(); });
+      s.col.querySelector('.vsd-x').addEventListener('click', function () {
+        sliders.splice(sliders.indexOf(s), 1);
+        s.col.remove();
+        sliders.forEach(rotular);
+        enviar();
+      });
+      ligarArrasto(s);
+      fila.insertBefore(s.col, mais);
+      sliders.push(s);
+      rotular(s);
+      mover(s);
+      return s;
+    }
+    function rotular(s) { s.svg.setAttribute('aria-label', s.rotulo.trim() || 'Slider ' + (sliders.indexOf(s) + 1)); }
+    function refazer(lista) {
+      sliders.forEach(function (s) { s.col.remove(); });
+      sliders = [];
+      lista.forEach(function (it) { criar(it.rotulo, it.valor); });
+      dimensionar();
+    }
+
+    // ---- arrastar e teclado ----
+    function valorEm(s, e) {
+      var r = s.svg.getBoundingClientRect();
+      var y = (e.clientY - r.top) * VH / r.height; // em unidades do desenho; já desconta o zoom do canvas
+      return Math.round(limitar((Y0 - y) / PASSO));
+    }
+    function definir(s, v) {
+      if (v === s.valor) return;
+      s.valor = v;
+      mover(s);
+      agendar();
+    }
+    function ligarArrasto(s) {
+      s.svg.addEventListener('pointerdown', function (e) {
+        if (e.button !== 0 || arrasto) return;
+        var r = s.svg.getBoundingClientRect(), x = (e.clientX - r.left) * VW / r.width;
+        if (x > 80) return; // as marcas e o número não são área de arraste
+        e.preventDefault();
+        s.svg.focus();
+        s.svg.setPointerCapture(e.pointerId);
+        arrasto = { id: e.pointerId, s: s };
+        definir(s, valorEm(s, e)); // clicar na trilha leva o botão até ali
+      });
+      s.svg.addEventListener('pointermove', function (e) {
+        if (arrasto && arrasto.s === s && e.pointerId === arrasto.id) definir(s, valorEm(s, e));
+      });
+      var soltar = function (e) {
+        if (!arrasto || arrasto.s !== s || e.pointerId !== arrasto.id) return;
+        arrasto = null;
+        if (quadro) enviar();
+      };
+      s.svg.addEventListener('pointerup', soltar);
+      s.svg.addEventListener('pointercancel', soltar);
+      s.svg.addEventListener('keydown', function (e) {
+        var passo = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1, PageUp: 10, PageDown: -10 }[e.key];
+        var v = passo !== undefined ? limitar(Math.round(s.valor) + passo) : e.key === 'Home' ? 0 : e.key === 'End' ? 100 : null;
+        if (v === null) return;
+        e.preventDefault();
+        definir(s, v);
+      });
+    }
+
+    mais.addEventListener('click', function () {
+      var s = criar('', 0);
+      dimensionar();
+      fila.scrollLeft = fila.scrollWidth;
+      s.campo.focus();
+      enviar();
+    });
+
+    // ---- entrada ----
+    function receber(d) {
+      if (d === undefined || d === null) return;
+      var lista = lerValores(d);
+      if (!lista) { elInfo.textContent = 'Wrong Data Format'; return; }
+      var igual = lista.length === sliders.length && lista.every(function (it, i) {
+        return it.rotulo === sliders[i].rotulo.trim() || (!it.rotulo && !sliders[i].rotulo.trim());
+      });
+      if (igual) lista.forEach(function (it, i) { sliders[i].valor = it.valor; mover(sliders[i]); }); // só move
+      else refazer(lista);
+      enviar();
+    }
+
+    var saida = window.dataout(id, 'sliders');
+    window.datain(id, { data: function (d) { receber(d); } });
+    new ResizeObserver(dimensionar).observe(fila);
+
+    var inicial = params.valores === undefined || params.valores === null ? [0] : params.valores;
+    var lista = lerValores(inicial);
+    if (!lista) { console.warn('vsliders: valores iniciais devem ser um array ou um objeto de números.'); lista = [{ rotulo: '', valor: 0 }]; }
+    refazer(lista);
+    enviar();
+  };
+
+  window.vsliders = function (titulo, valores, w, h, x, y) {
+    var existe = function (t) { return window.exist && window.exist(t); };
+    titulo = titulo === undefined || titulo === null ? '' : String(titulo).trim();
+    if (!titulo) { do { titulo = 'sliders ' + (++seq); } while (existe(titulo)); }
+    else if (existe(titulo)) { // títulos iguais confundiriam linkdata e connect
+      var base = titulo, k = 1;
+      do { titulo = base + ' ' + (++k); } while (existe(titulo));
+      console.warn('vsliders: já existe uma janela "' + base + '"; a nova se chama "' + titulo + '".');
+    }
+    var pos = [w, h, x, y].map(function (v) { return v === null ? undefined : v; });
+    var semPos = pos.every(function (v) { return v === undefined; });
+    if (!semPos) {
+      if (pos[0] === undefined) pos[0] = LARGURA;
+      if (pos[1] === undefined) pos[1] = ALTURA;
+    }
+    var win = window.rundoc(titulo, 'appvsliders', { valores: valores }, pos[0], pos[1], pos[2], pos[3]);
+    // sem tamanho informado nem posição já gravada para este título: abre no tamanho padrão, no mesmo centro
+    var gravada = null;
+    try { gravada = localStorage.getItem('infcanvas:' + titulo.toLowerCase()); } catch (e) {}
+    if (semPos && !gravada) {
+      var s = win.style;
+      s.left = parseFloat(s.left) + (parseFloat(s.width) - LARGURA) / 2 + 'px';
+      s.top = parseFloat(s.top) + (parseFloat(s.height) - ALTURA) / 2 + 'px';
+      s.width = LARGURA + 'px';
+      s.height = ALTURA + 'px';
+    }
+    win._minW = 120; win._minH = 200;
+    return win;
+  };
+})();
