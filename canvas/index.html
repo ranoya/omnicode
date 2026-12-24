@@ -9917,6 +9917,376 @@ loadscript("https://omnicode.vercel.app/notebook/omninotebookcanvas.js");
   };
 })();
 
+//
+// -- BLOCO VISUAL: STICK ----------------------------------------------------------------
+//
+// Bloco do Canvas Infinito com um ou mais joysticks lado a lado. Em cada um, o ponto (posição) é
+// arrastado pelo quadro; uma linha (eixo) o liga ao centro, e um círculo hachurado (dimensão) usa o
+// eixo como raio. Embaixo aparecem a posição cartesiana (x, y, de -1 a 1, com 0,0 no centro e y para
+// cima) e a polar (a: ângulo em graus, m: módulo, o tamanho do eixo).
+//
+// Uso:  vstick(titulo, valores, w, h, x, y)      (todos opcionais; null = padrão)
+//
+//       titulo      título da janela; sem ele: "stick 1", "stick 2"...
+//       valores     posições iniciais: um array, um joystick por item, ou um objeto, em que as
+//                   chaves viram os rótulos; cada item é {x, y}, {a, m} ou [x, y]; sem ele: um
+//                   joystick no centro
+//       w, h, x, y  tamanho e posição, como em rundoc()
+//
+//       Ex.:  vstick(null, [{ x: 0.5, y: -0.5 }])
+//             vstick("Controles", { esquerdo: { x: 0, y: 1 }, direito: { a: 45, m: 1 } })
+//
+// Saída:    um array com um objeto {x, y, a, m} por joystick, na ordem em que aparecem:
+//           [{ x: 0.6, y: -0.53, a: -41, m: 0.8 }]. x, y e m com 2 casas; a em graus inteiros, de
+//           -180 a 180, 0 apontando para a direita e crescendo no sentido anti-horário. m vai de 0
+//           a 1,41 (nos cantos). Os joysticks com rótulo também viram propriedades desse array, como
+//           no vsliders: arr[0] e arr.esquerdo são o mesmo {x, y, a, m}. Como é um array de
+//           objetos, serve também como tabela para os outros blocos (colunas x, y, a, m).
+//           Envia na hora a cada mudança: durante o arraste, a cada passo da volta ao centro, ao
+//           digitar um rótulo, criar ou remover um joystick.
+// Entrada:  um array ou um objeto, como em valores. Se a quantidade ou os rótulos mudarem, os
+//           joysticks são refeitos; senão, só se movem. Posições fora do quadro são limitadas a
+//           ele. Valores recebidos não disparam a volta ao centro.
+//
+// No joystick: arrastar o ponto (ou clicar em qualquer lugar do quadro, que leva o ponto até ali);
+// com o joystick em foco, as setas movem 0,05 e a tecla 0 volta ao centro.
+// Botão de centralização (à esquerda do rótulo): liga e desliga a volta ao centro, em cerca de 2
+// segundos, depois que o ponto é solto; ao ligar, um ponto fora do centro já começa a voltar.
+// Pegar o ponto durante a volta interrompe a volta.
+//
+(function () {
+  'use strict';
+
+  var LARGURA = 440, ALTURA = 440; // tamanho inicial, quando nenhum é informado
+  var BARRA = 24;                  // altura da barra do rótulo
+  var VW = 361, VH = 359;          // tamanho do desenho original de um joystick
+  var C = 180, R = 171;            // centro do quadro e distância do centro até a borda (valor 1)
+  var VOLTA = 2000;                // ms da volta ao centro
+  var seq = 0;
+
+  var CSS =
+    '.vst{position:absolute;inset:0;padding:8px;display:flex;flex-direction:column;gap:6px;overflow:hidden;' +
+      'color:var(--text);font-size:12px;user-select:none;-webkit-user-select:none}' +
+    '.vst-fila{flex:1;min-height:0;display:flex;align-items:stretch;overflow-x:auto;overflow-y:hidden}' +
+    // barra de rolagem quadrada e sem setas (ver vsliders): o canvas define scrollbar-color e
+    // scrollbar-width no .win-body, e o Chrome só usa ::-webkit-scrollbar com as duas em auto
+    '.vst-fila{scrollbar-width:auto;scrollbar-color:auto}' +
+    '.vst-fila::-webkit-scrollbar{height:8px;background:transparent}' +
+    '.vst-fila::-webkit-scrollbar-thumb{background:var(--muted);border-radius:0}' +
+    '.vst-fila::-webkit-scrollbar-thumb:hover{background:var(--text)}' +
+    '.vst-fila::-webkit-scrollbar-track{background:transparent;border-top:1px solid var(--win-border)}' +
+    '.vst-fila::-webkit-scrollbar-button{display:none;width:0;height:0}' +
+    '@supports not selector(::-webkit-scrollbar){.vst-fila{scrollbar-width:thin;scrollbar-color:var(--muted) transparent}}' +
+    '.vst-col{flex:none;display:flex;flex-direction:column}' +
+    '.vst-barra{flex:none;height:' + BARRA + 'px;display:flex;align-items:center;gap:2px;padding-right:6px}' +
+    '.vst-rot{flex:1;min-width:0;height:20px;padding:0 4px;font:inherit;color:var(--text);background:transparent;' +
+      'border:1px solid transparent;border-radius:0;outline:none;user-select:text;-webkit-user-select:text}' +
+    '.vst-rot::placeholder{color:var(--muted);opacity:1}' +
+    '.vst-rot:hover{border-bottom-color:var(--muted)}' +
+    '.vst-rot:focus{border-color:var(--text);background:var(--win-bg)}' +
+    '.vst button{flex:none;display:flex;align-items:center;justify-content:center;padding:0;font:inherit;color:var(--muted);' +
+      'background:transparent;border:0;cursor:pointer}' +
+    '.vst button:hover{color:var(--text)}' +
+    '.vst-x{width:18px;height:18px;font-size:14px}' +
+    '.vst-centro{width:18px;height:18px}' +
+    '.vst-centro.ligado,.vst-centro.ligado:hover{background:var(--accent);color:var(--bg)}' +
+    '.vst-mais{width:28px;height:28px;font-size:20px;border:1px solid var(--muted)!important;margin:auto 0 auto 8px}' +
+    '.vst svg.vst-quadro{flex:none;display:block;touch-action:none;outline:none;cursor:crosshair}' +
+    '.vst svg.vst-quadro:focus-visible{outline:1px dashed var(--accent);outline-offset:-2px}' +
+    '.vst-info{flex:none;line-height:16px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}';
+
+  function injetarCSS() {
+    if (document.getElementById('vst-css')) return;
+    var s = document.createElement('style');
+    s.id = 'vst-css'; s.textContent = CSS;
+    document.head.appendChild(s);
+  }
+
+  // ícone de volta ao zero: o mesmo do vmiddlesliders (a linha do zero, com setas de cima e de baixo
+  // apontando para ela), para que o recurso tenha o mesmo desenho em todos os blocos
+  var ICONE = '<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">' +
+    '<path d="M1 7h12M7 1v3.5M5 2.8 7 4.8l2-2M7 13V9.5M5 11.2l2-2 2 2"/></svg>';
+
+  // ---- o desenho de um joystick (o SVG enviado, com as cores do tema) ----
+  function desenhoFixo(id) {
+    var s = '<defs>' +
+      '<clipPath id="' + id + '-q"><rect x="9" y="8" width="342" height="343"/></clipPath>' +
+      '<pattern id="' + id + '-h" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">' +
+        '<line x1="0.5" y1="0" x2="0.5" y2="4" style="stroke:var(--muted);stroke-width:1"/></pattern>' +
+      '</defs>';
+    s += '<rect x="359" width="2" height="359" style="fill:var(--muted)"/>';                                        // divisória
+    s += '<g clip-path="url(#' + id + '-q)"><circle class="vst-dim" cx="' + C + '" cy="' + C + '" r="0" fill="url(#' + id + '-h)" ' +
+      'style="stroke:var(--muted);stroke-width:1"/></g>';                                                          // dimensão
+    s += '<rect x="8.5" y="7.5" width="343" height="344" style="fill:none;stroke:var(--text);stroke-width:1"/>';    // quadro
+    s += '<line x1="179.5" y1="352" x2="179.5" y2="7" style="stroke:var(--text);stroke-width:1"/>';                 // eixos
+    s += '<line x1="352.5" y1="180" x2="7.5" y2="180" style="stroke:var(--text);stroke-width:1"/>';
+    var rot = function (x, t) { return '<text x="' + x + '" y="344" style="fill:var(--accent);font:bold 12px Arial,sans-serif">' + t + '</text>'; };
+    var val = function (x, c) { return '<text class="vst-' + c + '" x="' + x + '" y="344" style="fill:var(--text);font:bold 12px Arial,sans-serif"></text>'; };
+    s += rot(16, 'X') + val(28, 'vx') + rot(74, 'Y') + val(86, 'vy') + rot(250, 'A') + val(262, 'va') + rot(300, 'M') + val(312, 'vm');
+    s += '<line class="vst-eixo" x1="' + C + '" y1="' + C + '" style="stroke:var(--accent);stroke-width:3"/>';      // eixo
+    s += '<circle cx="' + C + '" cy="' + C + '" r="4.5" style="fill:var(--accent)"/>';                              // centro
+    s += '<circle class="vst-pos" r="6" style="fill:var(--accent)"/>';                                             // posição
+    return s;
+  }
+
+  // ---- valores ----
+  function n2(v) { return Math.round(v * 100) / 100 || 0; } // 2 casas, sem -0
+  function limitar(v) { return Math.max(-1, Math.min(1, v)); }
+  function polar(x, y) { return { a: Math.round(Math.atan2(y, x) * 180 / Math.PI) || 0, m: n2(Math.hypot(x, y)) }; }
+  function registro(x, y) { var p = polar(x, y); return { x: n2(x), y: n2(y), a: p.a, m: p.m }; }
+  function num(v) {
+    if (typeof v === 'number') return isFinite(v) ? v : NaN;
+    if (typeof v === 'string' && /^\s*[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?\s*$/i.test(v)) return parseFloat(v);
+    return NaN;
+  }
+  function posicao(k) { return /^(0|[1-9]\d*)$/.test(k); } // chave que é uma posição de array
+  // um item -> {x, y}, ou null: {x, y} (tem prioridade), {a, m} ou [x, y]
+  function lerItem(it) {
+    var x, y;
+    if (Array.isArray(it)) { x = num(it[0]); y = num(it[1]); }
+    else if (it && typeof it === 'object') {
+      if ('x' in it || 'y' in it) { x = num(it.x === undefined ? 0 : it.x); y = num(it.y === undefined ? 0 : it.y); }
+      else if ('a' in it || 'm' in it) {
+        var a = num(it.a === undefined ? 0 : it.a) * Math.PI / 180, m = num(it.m === undefined ? 0 : it.m);
+        x = m * Math.cos(a); y = m * Math.sin(a);
+      } else return null;
+    } else return null;
+    if (isNaN(x) || isNaN(y)) return null;
+    return { x: limitar(x), y: limitar(y) };
+  }
+  // array (com rótulos como propriedades) ou objeto -> [{rotulo, x, y}], ou null
+  function lerValores(d) {
+    var lista, i, p;
+    if (Array.isArray(d)) {
+      lista = [];
+      for (i = 0; i < d.length; i++) { p = lerItem(d[i]); if (!p) return null; lista.push({ rotulo: '', x: p.x, y: p.y }); }
+      var nomes = Object.keys(d).filter(function (k) { return !posicao(k); });
+      var igual = function (k, i) { var q = lerItem(d[k]); return q && q.x === lista[i].x && q.y === lista[i].y; };
+      if (nomes.length === lista.length) nomes.forEach(function (k, i) { lista[i].rotulo = k; });
+      else { // só alguns têm rótulo: cada rótulo vai para a próxima posição com o mesmo valor
+        var n = 0;
+        lista.forEach(function (it, i) { if (n < nomes.length && igual(nomes[n], i) && nomes.length - n <= lista.length - i) it.rotulo = nomes[n++]; });
+      }
+      return lista;
+    }
+    if (d && typeof d === 'object') {
+      lista = [];
+      var ks = Object.keys(d);
+      for (i = 0; i < ks.length; i++) { p = lerItem(d[ks[i]]); if (!p) return null; lista.push({ rotulo: posicao(ks[i]) ? '' : ks[i], x: p.x, y: p.y }); }
+      return lista;
+    }
+    return null;
+  }
+
+  window.appvstick = function (id, params) {
+    params = params || {};
+    var el = document.getElementById(id);
+    injetarCSS();
+    el.style.position = 'relative';
+    el.innerHTML = '<div class="vst"><div class="vst-fila"><button class="vst-mais" title="Novo joystick" aria-label="Novo joystick">+</button></div>' +
+      '<div class="vst-info" role="status"></div></div>';
+    var fila = el.querySelector('.vst-fila'), mais = el.querySelector('.vst-mais'), elInfo = el.querySelector('.vst-info');
+    var sticks = [], arrasto = null, nseq = 0;
+
+    // ---- saída ----
+    function saidaAtual() { // array de {x, y, a, m}; os rótulos viram propriedades dele
+      var arr = sticks.map(function (s) { return registro(s.x, s.y); });
+      sticks.forEach(function (s, i) {
+        var base = s.rotulo.trim(), k = base, n = 1;
+        if (!base || posicao(base)) return;
+        while (Object.prototype.hasOwnProperty.call(arr, k)) k = base + ' ' + (++n); // rótulo repetido
+        arr[k] = registro(s.x, s.y);
+      });
+      return arr;
+    }
+    function enviar() {
+      elInfo.textContent = sticks.length ? sticks.length + (sticks.length === 1 ? ' joystick' : ' joysticks') : 'sem joysticks';
+      saida.send(saidaAtual());
+    }
+
+    // ---- desenho ----
+    function mover(s) {
+      var px = C + s.x * R, py = C - s.y * R, r = registro(s.x, s.y);
+      s.pos.setAttribute('cx', px); s.pos.setAttribute('cy', py);
+      s.eixo.setAttribute('x2', px); s.eixo.setAttribute('y2', py);
+      s.dim.setAttribute('r', Math.hypot(px - C, py - C));
+      s.vx.textContent = r.x; s.vy.textContent = r.y; s.va.textContent = r.a; s.vm.textContent = r.m;
+      s.svg.setAttribute('aria-valuetext', 'x ' + r.x + ', y ' + r.y + ', ângulo ' + r.a + ', módulo ' + r.m);
+    }
+    function dimensionar() { // os joysticks acompanham a altura da janela, sem distorcer
+      var h = fila.clientHeight - BARRA;
+      if (h <= 0) return;
+      var w = h * VW / VH;
+      sticks.forEach(function (s) { s.col.style.width = w + 'px'; s.svg.style.width = w + 'px'; s.svg.style.height = h + 'px'; });
+    }
+    function rotular(s) { s.svg.setAttribute('aria-label', s.rotulo.trim() || 'Joystick ' + (sticks.indexOf(s) + 1)); }
+    function criar(rotulo, x, y) {
+      var s = { rotulo: rotulo || '', x: x || 0, y: y || 0, centrar: false, volta: 0 };
+      s.col = document.createElement('div');
+      s.col.className = 'vst-col';
+      s.col.innerHTML =
+        '<div class="vst-barra"><button class="vst-centro" title="Volta ao centro ao soltar" aria-label="Volta ao centro ao soltar" aria-pressed="false">' + ICONE + '</button>' +
+          '<input class="vst-rot" placeholder="label" aria-label="Rótulo do joystick" spellcheck="false" autocomplete="off">' +
+          '<button class="vst-x" title="Remover este joystick" aria-label="Remover este joystick">×</button></div>' +
+        '<svg class="vst-quadro" viewBox="0 0 ' + VW + ' ' + VH + '" tabindex="0" role="application">' + desenhoFixo(id + '-' + (++nseq)) + '</svg>';
+      s.svg = s.col.querySelector('svg.vst-quadro');
+      s.pos = s.svg.querySelector('.vst-pos'); s.eixo = s.svg.querySelector('.vst-eixo'); s.dim = s.svg.querySelector('.vst-dim');
+      s.vx = s.svg.querySelector('.vst-vx'); s.vy = s.svg.querySelector('.vst-vy'); s.va = s.svg.querySelector('.vst-va'); s.vm = s.svg.querySelector('.vst-vm');
+      s.campo = s.col.querySelector('.vst-rot');
+      s.campo.value = s.rotulo;
+      s.campo.addEventListener('input', function () { s.rotulo = s.campo.value; rotular(s); enviar(); });
+      s.campo.addEventListener('keydown', function (e) { if (e.key === 'Enter') s.campo.blur(); });
+      var bt = s.col.querySelector('.vst-centro');
+      bt.addEventListener('click', function () {
+        s.centrar = !s.centrar;
+        bt.classList.toggle('ligado', s.centrar);
+        bt.setAttribute('aria-pressed', s.centrar);
+        if (s.centrar) voltar(s); else parar(s);
+      });
+      s.col.querySelector('.vst-x').addEventListener('click', function () {
+        parar(s);
+        sticks.splice(sticks.indexOf(s), 1);
+        s.col.remove();
+        sticks.forEach(rotular);
+        enviar();
+      });
+      ligarArrasto(s);
+      fila.insertBefore(s.col, mais);
+      sticks.push(s);
+      rotular(s);
+      mover(s);
+      return s;
+    }
+    function refazer(lista) {
+      sticks.forEach(function (s) { parar(s); s.col.remove(); });
+      sticks = [];
+      lista.forEach(function (it) { criar(it.rotulo, it.x, it.y); });
+      dimensionar();
+    }
+
+    // ---- mudar a posição ----
+    function definir(s, x, y) {
+      x = limitar(x); y = limitar(y);
+      var antes = registro(s.x, s.y);
+      s.x = x; s.y = y;
+      mover(s);
+      var r = registro(x, y);
+      if (r.x !== antes.x || r.y !== antes.y) enviar(); // na hora, a cada mudança do valor enviado
+    }
+    function parar(s) { if (s.volta) { cancelAnimationFrame(s.volta); s.volta = 0; } }
+    function voltar(s) { // volta ao centro, desacelerando ao chegar
+      parar(s);
+      if (!s.centrar || (s.x === 0 && s.y === 0) || (arrasto && arrasto.s === s)) return;
+      var x0 = s.x, y0 = s.y, t0 = performance.now();
+      var passo = function (t) {
+        var p = Math.min(1, (t - t0) / VOLTA), k = Math.pow(1 - p, 3);
+        s.volta = p < 1 ? requestAnimationFrame(passo) : 0;
+        definir(s, p < 1 ? x0 * k : 0, p < 1 ? y0 * k : 0);
+      };
+      s.volta = requestAnimationFrame(passo);
+    }
+    function pontoEm(s, e) {
+      var r = s.svg.getBoundingClientRect(); // já desconta o zoom do canvas
+      var px = (e.clientX - r.left) * VW / r.width, py = (e.clientY - r.top) * VH / r.height;
+      return { x: (px - C) / R, y: (C - py) / R };
+    }
+    function ligarArrasto(s) {
+      s.svg.addEventListener('pointerdown', function (e) {
+        if (e.button !== 0 || arrasto) return;
+        var r = s.svg.getBoundingClientRect(), px = (e.clientX - r.left) * VW / r.width, py = (e.clientY - r.top) * VH / r.height;
+        if (px < 4 || px > 356 || py < 3 || py > 330) return; // fora do quadro, ou na faixa dos números
+        e.preventDefault();
+        s.svg.focus();
+        s.svg.setPointerCapture(e.pointerId);
+        parar(s); // pegar o ponto interrompe a volta ao centro
+        arrasto = { id: e.pointerId, s: s };
+        var p = pontoEm(s, e);
+        definir(s, p.x, p.y); // clicar no quadro leva o ponto até ali
+      });
+      s.svg.addEventListener('pointermove', function (e) {
+        if (!arrasto || arrasto.s !== s || e.pointerId !== arrasto.id) return;
+        var p = pontoEm(s, e);
+        definir(s, p.x, p.y);
+      });
+      var soltar = function (e) {
+        if (!arrasto || arrasto.s !== s || e.pointerId !== arrasto.id) return;
+        arrasto = null;
+        voltar(s);
+      };
+      s.svg.addEventListener('pointerup', soltar);
+      s.svg.addEventListener('pointercancel', soltar);
+      s.svg.addEventListener('keydown', function (e) {
+        var d = { ArrowUp: [0, 1], ArrowDown: [0, -1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[e.key];
+        if (!d && e.key !== '0') return;
+        e.preventDefault();
+        parar(s);
+        if (d) definir(s, n2(s.x + d[0] * 0.05), n2(s.y + d[1] * 0.05)); else definir(s, 0, 0);
+      });
+      s.svg.addEventListener('keyup', function () { voltar(s); }); // pelo teclado, "soltar" é largar a tecla
+    }
+
+    mais.addEventListener('click', function () {
+      var s = criar('', 0, 0);
+      dimensionar();
+      fila.scrollLeft = fila.scrollWidth;
+      s.campo.focus();
+      enviar();
+    });
+
+    // ---- entrada ----
+    function receber(d) {
+      if (d === undefined || d === null) return;
+      var lista = lerValores(d);
+      if (!lista) { elInfo.textContent = 'Wrong Data Format'; return; }
+      var igual = lista.length === sticks.length && lista.every(function (it, i) {
+        return it.rotulo === sticks[i].rotulo.trim() || (!it.rotulo && !sticks[i].rotulo.trim());
+      });
+      if (igual) lista.forEach(function (it, i) { var s = sticks[i]; parar(s); s.x = it.x; s.y = it.y; mover(s); }); // só move
+      else refazer(lista);
+      enviar();
+    }
+
+    var saida = window.dataout(id, 'stick');
+    window.datain(id, { data: function (d) { receber(d); } });
+    new ResizeObserver(dimensionar).observe(fila);
+
+    var lista = params.valores === undefined || params.valores === null ? [{ rotulo: '', x: 0, y: 0 }] : lerValores(params.valores);
+    if (!lista) { console.warn('vstick: valores iniciais devem ser um array ou um objeto de posições ({x, y}, {a, m} ou [x, y]).'); lista = [{ rotulo: '', x: 0, y: 0 }]; }
+    refazer(lista);
+    enviar();
+  };
+
+  window.vstick = function (titulo, valores, w, h, x, y) {
+    var existe = function (t) { return window.exist && window.exist(t); };
+    titulo = titulo === undefined || titulo === null ? '' : String(titulo).trim();
+    if (!titulo) { do { titulo = 'stick ' + (++seq); } while (existe(titulo)); }
+    else if (existe(titulo)) { // títulos iguais confundiriam linkdata e connect
+      var base = titulo, k = 1;
+      do { titulo = base + ' ' + (++k); } while (existe(titulo));
+      console.warn('vstick: já existe uma janela "' + base + '"; a nova se chama "' + titulo + '".');
+    }
+    var pos = [w, h, x, y].map(function (v) { return v === null ? undefined : v; });
+    var semPos = pos.every(function (v) { return v === undefined; });
+    if (!semPos) {
+      if (pos[0] === undefined) pos[0] = LARGURA;
+      if (pos[1] === undefined) pos[1] = ALTURA;
+    }
+    var win = window.rundoc(titulo, 'appvstick', { valores: valores }, pos[0], pos[1], pos[2], pos[3]);
+    // sem tamanho informado nem posição já gravada para este título: abre no tamanho padrão, no mesmo centro
+    var gravada = null;
+    try { gravada = localStorage.getItem('infcanvas:' + titulo.toLowerCase()); } catch (e) {}
+    if (semPos && !gravada) {
+      var s = win.style;
+      s.left = parseFloat(s.left) + (parseFloat(s.width) - LARGURA) / 2 + 'px';
+      s.top = parseFloat(s.top) + (parseFloat(s.height) - ALTURA) / 2 + 'px';
+      s.width = LARGURA + 'px';
+      s.height = ALTURA + 'px';
+    }
+    win._minW = 160; win._minH = 200;
+    return win;
+  };
+})();
+
 </script>
 
 </body>
