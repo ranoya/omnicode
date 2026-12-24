@@ -113,6 +113,8 @@ notedb();
 notedatat();
 
 newidoc("https://www.youtube.com/embed/hs-UBRJyFKI?si=OPKF2OIUZ-3bSeTQ&amp;start=2251", "Usando Omnigraph / Omnicode Canvas", 900, 480, -1020, 240);
+
+newidoc("https://www.youtube.com/embed/y_cYf4PrNtU?si=HSrhdZLhVXnZpLBm", "Visual Code Blocks", 900, 480, 1650, 240);
 snap();
 
 
