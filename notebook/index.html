@@ -474,7 +474,11 @@
      let niveis = Inputs.vsliders(valores)
      Sliders verticais de 0 a 100, com rótulos opcionais. valores (opcional) é um array ou um
      objeto (as chaves viram rótulos). Devolve sempre um array de valores; os rótulos viram
-     propriedades dele (arr.graves). -->
+     propriedades dele (arr.graves).
+     let balanco = Inputs.vmiddlesliders(valores)
+     Como o vsliders, mas de -100 a +100, com o zero no meio, e um botão de nivelamento por
+     slider (volta sozinho ao zero ao soltar). O array devolvido é sempre o mesmo e muda na hora,
+     durante o arraste e a volta ao zero: o draw() de uma célula P5 acompanha o movimento. -->
 <script>
 (function () {
   'use strict';
@@ -2733,10 +2737,331 @@
     return st.resultado();
   }
 
+  // =============================================================================================
+  // Inputs.vmiddlesliders(valores)
+  //   Versão de célula do bloco vmiddlesliders do Canvas Infinito: sliders verticais de -100 a
+  //   +100, com o zero no meio. Cada slider tem um rótulo opcional e um botão de nivelamento:
+  //   ligado, o slider volta sozinho ao zero, em cerca de 2 segundos, depois que é solto.
+  //     valores  opcional. Um array (um slider por posição, com rótulos se o array os tiver como
+  //              propriedades, como a saída desta função) ou um objeto, em que as chaves viram os
+  //              rótulos; um número sozinho vira um slider. Sem ele: um slider em 0.
+  //   Devolve sempre um array, com os valores na ordem dos sliders; os sliders com rótulo também
+  //   viram propriedades dele (arr.esquerda), como no Inputs.vsliders. Valores fora de -100 a 100
+  //   são limitados à faixa; vazios contam como 0.
+  //
+  //   Valores ao vivo: o array devolvido é sempre o MESMO, e a interface muda os valores dele na
+  //   hora, durante o arraste e a cada passo da volta ao zero. Quem lê o array continuamente — o
+  //   draw() de uma célula P5, por exemplo — acompanha o movimento sem esperar o notebook. As
+  //   demais células são atualizadas quando o slider assenta: ao soltar (ou, com o nivelamento
+  //   ligado, quando chega ao zero), na pausa das setas do teclado ou da digitação de um rótulo, e
+  //   ao criar ou remover um slider. O que você muda fica guardado entre as execuções; se o
+  //   argumento escrito na célula mudar, os sliders passam a valer o novo argumento.
+  // =============================================================================================
+
+  var Y0_VMS = 180, PASSO_VMS = 1.5; // centro do botão em 0 (meio da trilha); unidades do desenho por ponto
+  var VOLTA_VMS = 2000;              // ms da volta ao zero
+  var seqVms = 0;
+
+  var CSS_VMS =
+    '.vms{display:flex;flex-direction:column;gap:6px;padding:6px 0;color:var(--theme-text,#242424);' +
+      'font:12px/14px ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;user-select:none;-webkit-user-select:none}' +
+    '.vms-fila{height:300px;display:flex;align-items:stretch;overflow-x:auto;overflow-y:hidden}' +
+    '.vms-fila{scrollbar-width:auto;scrollbar-color:auto}' +
+    '.vms-fila::-webkit-scrollbar{height:8px;background:transparent}' +
+    '.vms-fila::-webkit-scrollbar-thumb{background:var(--theme-muted,#888);background-image:none;border-radius:0}' +
+    '.vms-fila::-webkit-scrollbar-thumb:hover{background:var(--theme-text,#242424)}' +
+    '.vms-fila::-webkit-scrollbar-track{background:transparent;border-top:1px solid var(--theme-line,#ddd)}' +
+    '.vms-fila::-webkit-scrollbar-button{display:none;width:0;height:0}' +
+    '@supports not selector(::-webkit-scrollbar){.vms-fila{scrollbar-width:thin;scrollbar-color:var(--theme-muted,#888) transparent}}' +
+    '.vms-col{flex:none;display:flex;flex-direction:column}' +
+    '.vms-barra{flex:none;height:' + BARRA_VSD + 'px;display:flex;align-items:center;gap:2px;padding-right:6px}' +
+    '.vms-rot{flex:1;min-width:0;height:20px;margin:0;padding:0 4px;font:inherit;color:var(--theme-text,#242424);background:transparent;' +
+      'border:1px solid transparent;border-radius:0;outline:none;box-sizing:border-box;user-select:text;-webkit-user-select:text}' +
+    '.vms-rot::placeholder{color:var(--theme-muted,#888);opacity:1}' +
+    '.vms-rot:hover{border-bottom-color:var(--theme-muted,#888)}' +
+    '.vms-rot:focus{border-color:var(--theme-text,#242424);background:var(--theme-bg,#fff)}' +
+    '.vms button{flex:none;display:flex;align-items:center;justify-content:center;margin:0;padding:0;font:inherit;' +
+      'color:var(--theme-muted,#888);background:transparent;border:0;cursor:pointer}' +
+    '.vms button:hover{color:var(--theme-text,#242424)}' +
+    '.vms-x{width:18px;height:18px;font-size:14px!important}' +
+    '.vms-nivel{width:18px;height:18px}' +
+    '.vms .vms-nivel.ligado,.vms .vms-nivel.ligado:hover{background:var(--theme-accent,#4b72d8);color:var(--theme-bg,#fff)}' +
+    '.vms-mais{width:28px;height:28px;font-size:20px!important;border:1px solid var(--theme-muted,#888)!important;margin:auto 0 auto 8px!important}' +
+    '.vms svg{flex:none;display:block;touch-action:none;outline:none;cursor:ns-resize}' +
+    '.vms .vms-nivel svg{cursor:pointer}' +
+    '.vms svg:focus-visible{outline:1px dashed var(--theme-accent,#4b72d8);outline-offset:-2px}' +
+    '.vms-info{line-height:16px;color:var(--theme-muted,#888);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}';
+
+  function injetarCSSVms() {
+    if (document.getElementById('vms-css')) return;
+    var s = document.createElement('style');
+    s.id = 'vms-css'; s.textContent = CSS_VMS;
+    document.head.appendChild(s);
+  }
+
+  // ícone de nivelamento: a linha do zero, com setas de cima e de baixo apontando para ela
+  var ICONE_VMS = '<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">' +
+    '<path d="M1 7h12M7 1v3.5M5 2.8 7 4.8l2-2M7 13V9.5M5 11.2l2-2 2 2"/></svg>';
+
+  function limitarVms(v) { return Math.max(-100, Math.min(100, v)); }
+  // como lerValoresVsd, mas na faixa de -100 a 100
+  function lerValoresVms(d) {
+    var lista;
+    if (typeof d === 'number' || typeof d === 'string') lista = [{ rotulo: '', valor: d }];
+    else if (Array.isArray(d)) {
+      lista = Array.from(d, function (v) { return { rotulo: '', valor: v }; });
+      // rótulos guardados como propriedades do array, na ordem dos sliders (a saída desta função)
+      var nomes = Object.keys(d).filter(function (k) { return !posicaoVsd(k); });
+      if (nomes.length === lista.length) nomes.forEach(function (k, i) { lista[i].rotulo = k; });
+      else {
+        // só alguns sliders têm rótulo: cada rótulo vai para a próxima posição com o mesmo valor
+        var n = 0;
+        lista.forEach(function (it, i) {
+          if (n < nomes.length && d[nomes[n]] === d[i] && nomes.length - n <= lista.length - i) it.rotulo = nomes[n++];
+        });
+      }
+    }
+    else if (d && typeof d === 'object') lista = Object.keys(d).map(function (k) { return { rotulo: /^\d+$/.test(k) ? '' : k, valor: d[k] }; });
+    else return null;
+    for (var i = 0; i < lista.length; i++) {
+      var v = numVsd(lista[i].valor);
+      if (isNaN(v)) return null;
+      lista[i].valor = limitarVms(v);
+    }
+    return lista;
+  }
+
+  // ---- uma interface vmiddlesliders (vive entre execuções do notebook) ----
+  function criarVmiddlesliders() {
+    injetarCSSVms();
+    var fixo = fixoVsd('vms-hachura-' + (++seqVms)); // o mesmo desenho do vsliders
+    var el = document.createElement('div');
+    el.className = 'vms';
+    el.innerHTML = '<div class="vms-fila"><button type="button" class="vms-mais" title="Novo slider" aria-label="Novo slider">+</button></div>' +
+      '<div class="vms-info" role="status"></div>';
+    var fila = el.querySelector('.vms-fila'), mais = el.querySelector('.vms-mais'), elInfo = el.querySelector('.vms-info');
+
+    var sliders = [];       // [{rotulo, valor, nivelar, volta, col, svg, botao, volume, numero, campo}]
+    var arrasto = null, mexeu = false, espera = 0;
+    var argAntes;           // assinatura do argumento da última execução; undefined = ainda nenhum
+    var saida = [];         // o array devolvido: sempre o mesmo, atualizado na hora
+
+    // ---- saída: muda o array devolvido no lugar (valores e rótulos) ----
+    function atualizarSaida() {
+      Object.keys(saida).forEach(function (k) { if (!posicaoVsd(k)) delete saida[k]; });
+      saida.length = sliders.length;
+      sliders.forEach(function (s, i) { saida[i] = s.valor; });
+      sliders.forEach(function (s) {
+        var base = s.rotulo.trim(), k = base, n = 1;
+        if (!base || posicaoVsd(base)) return;
+        while (Object.prototype.hasOwnProperty.call(saida, k)) k = base + ' ' + (++n); // rótulo repetido
+        saida[k] = s.valor;
+      });
+    }
+    function info() {
+      elInfo.textContent = sliders.length ? sliders.length + (sliders.length === 1 ? ' slider' : ' sliders') : 'sem sliders';
+    }
+    function pedir() { clearTimeout(espera); espera = 0; reexecutar(); }
+    function pedirDepois() { clearTimeout(espera); espera = setTimeout(pedir, PAUSA_VSL); }
+
+    // ---- desenho ----
+    function mover(s) {
+      var cy = Y0_VMS - s.valor * PASSO_VMS;
+      s.botao.setAttribute('transform', 'translate(0 ' + (cy - 330) + ')');
+      s.volume.setAttribute('y', Math.min(cy, Y0_VMS)); // a barra vai do zero até o centro do botão
+      s.volume.setAttribute('height', Math.abs(cy - Y0_VMS));
+      s.numero.textContent = texto(s.valor);
+      s.svg.setAttribute('aria-valuenow', s.valor);
+    }
+    function dimensionar() { // os sliders acompanham a altura da faixa, sem distorcer
+      var h = fila.clientHeight - BARRA_VSD;
+      if (h <= 0) return;
+      var w = h * VW_VSD / VH_VSD;
+      sliders.forEach(function (s) { s.col.style.width = w + 'px'; s.svg.style.width = w + 'px'; s.svg.style.height = h + 'px'; });
+    }
+    function rotular(s) { s.svg.setAttribute('aria-label', s.rotulo.trim() || 'Slider ' + (sliders.indexOf(s) + 1)); }
+    function criar(rotulo, valor, nivelar) {
+      var s = { rotulo: rotulo || '', valor: valor || 0, nivelar: !!nivelar, volta: 0 };
+      s.col = document.createElement('div');
+      s.col.className = 'vms-col';
+      s.col.innerHTML =
+        '<div class="vms-barra"><button type="button" class="vms-nivel" title="Nivelamento: volta ao zero ao soltar" ' +
+          'aria-label="Nivelamento: volta ao zero ao soltar" aria-pressed="false">' + ICONE_VMS + '</button>' +
+          '<input class="vms-rot" placeholder="label" aria-label="Rótulo do slider" spellcheck="false" autocomplete="off">' +
+          '<button type="button" class="vms-x" title="Remover este slider" aria-label="Remover este slider">×</button></div>' +
+        '<svg viewBox="0 0 ' + VW_VSD + ' ' + VH_VSD + '" tabindex="0" role="slider" aria-valuemin="-100" aria-valuemax="100">' + fixo +
+          '<rect class="vms-vol" x="69" width="6" style="fill:var(--theme-accent,#4b72d8)"/>' +
+          '<path class="vms-bt" d="' + BOTAO_VSD + '" style="fill:var(--theme-accent,#4b72d8)"/>' +
+          '<text x="82" y="350.16" style="fill:var(--theme-text,#242424);font:bold 12px Arial,sans-serif"></text>' +
+        '</svg>';
+      s.svg = s.col.querySelector('svg[role="slider"]'); // o botão de nivelamento também tem um svg
+      s.botao = s.col.querySelector('.vms-bt');
+      s.volume = s.col.querySelector('.vms-vol');
+      s.numero = s.col.querySelector('text');
+      s.campo = s.col.querySelector('.vms-rot');
+      var nivel = s.col.querySelector('.vms-nivel');
+      nivel.classList.toggle('ligado', s.nivelar);
+      nivel.setAttribute('aria-pressed', s.nivelar);
+      nivel.addEventListener('click', function () {
+        s.nivelar = !s.nivelar;
+        nivel.classList.toggle('ligado', s.nivelar);
+        nivel.setAttribute('aria-pressed', s.nivelar);
+        if (s.nivelar) voltar(s);
+        else if (s.volta) { parar(s); pedir(); } // desligado no meio da volta: assenta onde está
+      });
+      s.campo.value = s.rotulo;
+      s.campo.addEventListener('input', function () { s.rotulo = s.campo.value; rotular(s); atualizarSaida(); pedirDepois(); });
+      s.campo.addEventListener('keydown', function (e) { if (e.key === 'Enter') { pedir(); s.campo.blur(); } });
+      s.col.querySelector('.vms-x').addEventListener('click', function () {
+        parar(s);
+        sliders.splice(sliders.indexOf(s), 1);
+        s.col.remove();
+        sliders.forEach(rotular);
+        atualizarSaida(); info();
+        pedir();
+      });
+      ligarArrasto(s);
+      fila.insertBefore(s.col, mais);
+      sliders.push(s);
+      rotular(s);
+      mover(s);
+      return s;
+    }
+    function refazer(lista) {
+      sliders.forEach(function (s) { parar(s); s.col.remove(); });
+      sliders = [];
+      lista.forEach(function (it) { criar(it.rotulo, it.valor); });
+      dimensionar();
+    }
+
+    // ---- arrastar e teclado ----
+    function valorEm(s, e) {
+      var r = s.svg.getBoundingClientRect();
+      var y = (e.clientY - r.top) * VH_VSD / r.height; // em unidades do desenho; já desconta o zoom do canvas
+      return Math.round(limitarVms((Y0_VMS - y) / PASSO_VMS));
+    }
+    function definir(s, v) { // na hora: o array devolvido já recebe o valor novo
+      if (v === s.valor) return false;
+      s.valor = v;
+      mover(s);
+      atualizarSaida();
+      return true;
+    }
+
+    // ---- volta ao zero ----
+    function parar(s) { if (s.volta) { cancelAnimationFrame(s.volta); s.volta = 0; } }
+    // devolve true se a volta começou (o notebook será reexecutado quando ela terminar)
+    function voltar(s) {
+      parar(s);
+      if (!s.nivelar || s.valor === 0 || (arrasto && arrasto.s === s)) return false;
+      var v0 = s.valor, t0 = performance.now();
+      var passo = function (t) {
+        var p = Math.min(1, (t - t0) / VOLTA_VMS), e = 1 - Math.pow(1 - p, 3); // desacelera ao chegar
+        s.volta = p < 1 ? requestAnimationFrame(passo) : 0;
+        definir(s, Math.round(v0 * (1 - e)));
+        if (!s.volta) pedir(); // chegou ao zero: assenta
+      };
+      s.volta = requestAnimationFrame(passo);
+      return true;
+    }
+    function ligarArrasto(s) {
+      s.svg.addEventListener('pointerdown', function (e) {
+        if (e.button !== 0 || arrasto) return;
+        var r = s.svg.getBoundingClientRect(), x = (e.clientX - r.left) * VW_VSD / r.width;
+        if (x > 80) return; // as marcas e o número não são área de arraste
+        e.preventDefault();
+        s.svg.focus();
+        s.svg.setPointerCapture(e.pointerId);
+        mexeu = !!s.volta; // pegar o botão interrompe a volta ao zero
+        parar(s);
+        arrasto = { id: e.pointerId, s: s };
+        if (definir(s, valorEm(s, e))) mexeu = true; // clicar na trilha leva o botão até ali
+      });
+      s.svg.addEventListener('pointermove', function (e) {
+        if (arrasto && arrasto.s === s && e.pointerId === arrasto.id && definir(s, valorEm(s, e))) mexeu = true;
+      });
+      var soltar = function (e) {
+        if (!arrasto || arrasto.s !== s || e.pointerId !== arrasto.id) return;
+        arrasto = null;
+        if (voltar(s)) { mexeu = false; return; } // assenta quando chegar ao zero
+        if (mexeu) { mexeu = false; pedir(); }
+      };
+      s.svg.addEventListener('pointerup', soltar);
+      s.svg.addEventListener('pointercancel', soltar);
+      s.svg.addEventListener('keydown', function (e) {
+        var passo = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1, PageUp: 10, PageDown: -10 }[e.key];
+        var v = passo !== undefined ? limitarVms(Math.round(s.valor) + passo)
+          : e.key === 'Home' ? -100 : e.key === 'End' ? 100 : e.key === '0' ? 0 : null;
+        if (v === null) return;
+        e.preventDefault();
+        clearTimeout(espera); espera = 0;
+        var parou = !!s.volta;
+        parar(s);
+        if (definir(s, v) || parou) s.teclou = true;
+      });
+      // pelo teclado, "soltar" é largar a tecla
+      s.svg.addEventListener('keyup', function () {
+        if (!s.teclou) return;
+        s.teclou = false;
+        if (!voltar(s)) pedirDepois();
+      });
+    }
+
+    mais.addEventListener('click', function () {
+      var s = criar('', 0);
+      dimensionar();
+      fila.scrollLeft = fila.scrollWidth;
+      s.campo.focus();
+      atualizarSaida(); info();
+      pedir();
+    });
+
+    // ---- execução do notebook: o argumento só vale quando muda ----
+    function receber(valores) {
+      var sig = assinaturaVsd(valores);
+      if (sig !== argAntes && !arrasto) {
+        var primeira = argAntes === undefined;
+        argAntes = sig;
+        var lista = lerValoresVms(valores === undefined || valores === null ? [0] : valores);
+        if (!lista) {
+          console.warn('Inputs.vmiddlesliders: os valores devem ser um array ou um objeto de números.');
+          if (primeira) refazer([{ rotulo: '', valor: 0 }]);
+        } else {
+          var igual = !primeira && lista.length === sliders.length && lista.every(function (it, i) {
+            return it.rotulo === sliders[i].rotulo.trim() || (!it.rotulo && !sliders[i].rotulo.trim());
+          });
+          // valores recebidos não disparam a volta ao zero
+          if (igual) lista.forEach(function (it, i) { parar(sliders[i]); sliders[i].valor = it.valor; mover(sliders[i]); }); // só move
+          else refazer(lista);
+        }
+        atualizarSaida();
+      }
+      info();
+    }
+
+    new ResizeObserver(dimensionar).observe(fila);
+    el.addEventListener('omni-mounted', dimensionar);
+
+    return {
+      el: el,
+      receber: receber,
+      resultado: function () { return saida; }
+    };
+  }
+
+  function vmiddlesliders(valores) {
+    var c = chave('vmiddlesliders');
+    var st = estados[c.chave];
+    if (!st) st = estados[c.chave] = criarVmiddlesliders();
+    st.receber(valores);
+    montar(c.celula, st.el);
+    return st.resultado();
+  }
+
   window.Inputs = Object.assign(window.Inputs || {}, {
     vbtwfilter: vbtwfilter, vexport: vexport, vselect: vselect, vbfilter: vbfilter, vcfilter: vcfilter,
     vrescale: vrescale, vunique: vunique, valphabetic: valphabetic, vshuffle: vshuffle,
-    vsliders: vsliders
+    vsliders: vsliders, vmiddlesliders: vmiddlesliders
   });
 })();
 </script>
