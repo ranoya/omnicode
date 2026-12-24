@@ -6,7 +6,10 @@ vsliders("Registros", { a: 0, ra: 4, rb: 15 }, 510, 420, -1170, -600);
 
 linkdata("Registros", "Radianos");
 linkdata("Radianos", "EspiroGraph");
-samewindowcoderun("EspiroGraph");
 
-setZoom(.65);
-clearInterval("EspiroGraph");
+
+setTimeout(function () {
+    setZoom(.65);
+    center("EspiroGraph");
+    samewindowcoderun("EspiroGraph");
+}, 2000);
