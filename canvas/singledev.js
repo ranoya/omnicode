@@ -5,6 +5,7 @@ inertia();
 
 loadscript("https://omnicode.vercel.app/notebook/omninotebookcanvas.js");
 
+loadscript("https://omnigraph.vercel.app/asteroids.js");
 
 
 let getcssv = function (v) {
