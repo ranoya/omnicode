@@ -1477,7 +1477,10 @@ https://omnicode.vercel.app/clr?theme=gruvbox&bgcolor=${getcssv("--bg")}&gutcolo
 //       recovercode("Run 3")         -> abre um editor com o código original dessa execução
 //                                      (o mesmo que o ícone </> na aba da janela de execução)
 //
-// Linguagens: "html", "javascript" (js), "typescript" (ts), "P5", "canvas".
+// Linguagens: "html", "javascript" (js), "typescript" (ts), "P5", "canvas", "astr".
+//   "astr" roda como "canvas" (direto no ambiente do Canvas Infinito), mas antes garante que o
+//   Asteroids Engine esteja carregado: se typeof astrisalreadyloaded for "undefined", carrega
+//   window.CODE_LIBS.astr e só então executa o código.
 //
 // Dentro do código executado:
 //   $_DATA            último dado recebido pela entrada (datain) do editor
@@ -1491,7 +1494,7 @@ https://omnicode.vercel.app/clr?theme=gruvbox&bgcolor=${getcssv("--bg")}&gutcolo
 //                    Ctrl+S = Save · Ctrl+/ = comentar linhas · Tab / Shift+Tab = indentar
 //
 // Configuráveis:     window.codelivedelay = 1500   (ms de pausa na digitação antes do Live rodar)
-//                    window.CODE_LIBS.p5 / .typescript  (urls das bibliotecas)
+//                    window.CODE_LIBS.p5 / .typescript / .astr  (urls das bibliotecas)
 //
 (function () {
   'use strict';
@@ -1501,6 +1504,7 @@ https://omnicode.vercel.app/clr?theme=gruvbox&bgcolor=${getcssv("--bg")}&gutcolo
   window.CODE_LIBS = window.CODE_LIBS || {};
   if (!window.CODE_LIBS.p5) window.CODE_LIBS.p5 = 'https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.0.0/p5.js';
   if (!window.CODE_LIBS.typescript) window.CODE_LIBS.typescript = 'https://cdn.jsdelivr.net/npm/typescript@5.3.3/lib/typescript.js';
+  if (!window.CODE_LIBS.astr) window.CODE_LIBS.astr = 'https://astr2dengine.vercel.app/asteroids.js';
   if (typeof window.codelivedelay !== 'number') window.codelivedelay = 1500;
 
   var LANGS = [
@@ -1508,14 +1512,18 @@ https://omnicode.vercel.app/clr?theme=gruvbox&bgcolor=${getcssv("--bg")}&gutcolo
     { k: 'javascript', label: 'JS', ext: 'js' },
     { k: 'typescript', label: 'TS', ext: 'ts' },
     { k: 'P5', label: 'P5', ext: 'js' },
-    { k: 'canvas', label: 'Canvas', ext: 'js' }
+    { k: 'canvas', label: 'Canvas', ext: 'js' },
+    { k: 'astr', label: 'Astr', ext: 'js' }
   ];
+  // linguagens que rodam direto no ambiente do Canvas Infinito (sem janela de execução)
+  function runsInCanvas(lang) { return lang === 'canvas' || lang === 'astr'; }
   function normLang(t) {
     var s = String(t || '').trim().toLowerCase();
     if (s === 'js' || s === 'javascript') return 'javascript';
     if (s === 'ts' || s === 'typescript') return 'typescript';
     if (s === 'p5' || s === 'p5js' || s === 'p5.js') return 'P5';
     if (s === 'canvas') return 'canvas';
+    if (s === 'astr' || s === 'asteroids' || s === 'asteroid') return 'astr';
     return 'html';
   }
   function langFromFilename(name) {
@@ -1593,12 +1601,13 @@ https://omnicode.vercel.app/clr?theme=gruvbox&bgcolor=${getcssv("--bg")}&gutcolo
   var JS_LIT = set('true false null undefined NaN Infinity this');
   var JS_BI = set('console window document Math JSON Array Object String Number Boolean Promise Date RegExp Map Set WeakMap WeakSet Symbol Error TypeError parseInt parseFloat isNaN setTimeout setInterval clearTimeout clearInterval requestAnimationFrame cancelAnimationFrame fetch alert localStorage sessionStorage navigator location globalThis structuredClone performance Intl URL Blob');
   var P5_BI = set('setup draw preload createCanvas resizeCanvas background clear fill noFill stroke noStroke strokeWeight ellipse circle rect square line point triangle quad arc bezier curve beginShape endShape vertex curveVertex bezierVertex text textSize textAlign textFont textWidth translate rotate scale push pop random randomSeed noise noiseSeed map lerp lerpColor constrain dist sin cos tan atan atan2 radians degrees frameRate frameCount deltaTime millis width height mouseX mouseY pmouseX pmouseY mouseIsPressed mouseButton keyIsPressed keyIsDown key keyCode windowWidth windowHeight color colorMode red green blue alpha hue saturation brightness loop noLoop redraw image loadImage loadFont loadJSON loadStrings createVector createGraphics PI TWO_PI HALF_PI QUARTER_PI TAU floor ceil round abs min max sqrt sq pow exp log mousePressed mouseReleased mouseClicked mouseDragged mouseMoved mouseWheel keyPressed keyReleased keyTyped windowResized smooth noSmooth angleMode rectMode ellipseMode imageMode RGB HSB HSL DEGREES RADIANS CENTER CORNER CORNERS CLOSE LEFT RIGHT TOP BOTTOM blendMode tint noTint saveCanvas pixelDensity loadPixels updatePixels pixels get createSlider createButton createP createDiv select selectAll shuffle');
+  var ASTR_BI = set('newAstrObj cloneAstrObj createAstrStage astrisalreadyloaded keyAction keyMatrix onEnterFrame draw children stage autosize visible scaleX scaleY rotate');
   var DT = set('$_DATA $_DATAOUT $_SEND $_ONDATA');
 
   var JS_RE = /(\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$))|("(?:\\[\s\S]|[^"\\\n])*"?|'(?:\\[\s\S]|[^'\\\n])*'?|`(?:\\[\s\S]|[^`\\])*`?)|(0[xXbBoO][\da-fA-F_]+n?|(?:\d[\d_]*\.?[\d_]*|\.\d[\d_]*)(?:[eE][+-]?\d+)?n?)|([A-Za-z_$À-￿][\w$À-￿]*)/g;
 
   function hlJS(src, lang) {
-    var out = '', last = 0, m, isTS = lang === 'typescript', isP5 = lang === 'P5';
+    var out = '', last = 0, m, isTS = lang === 'typescript', isP5 = lang === 'P5', isAstr = lang === 'astr';
     JS_RE.lastIndex = 0;
     while ((m = JS_RE.exec(src))) {
       out += esc(src.slice(last, m.index));
@@ -1611,10 +1620,11 @@ https://omnicode.vercel.app/clr?theme=gruvbox&bgcolor=${getcssv("--bg")}&gutcolo
         var k = m.index - 1; while (k >= 0 && src.charCodeAt(k) === 32) k--;
         var afterDot = src.charAt(k) === '.' && src.charAt(k - 1) !== '.';
         if (DT[t]) c = 'dt';
-        else if (afterDot) c = src.charAt(j) === '(' ? 'fn' : 'prop';
+        else if (afterDot) c = (isAstr && ASTR_BI[t]) ? 'bi' : src.charAt(j) === '(' ? 'fn' : 'prop';
         else if (JS_KW[t] || (isTS && TS_KW[t])) c = 'kw';
         else if (JS_LIT[t]) c = 'lit';
         else if (isP5 && P5_BI[t]) c = 'bi';
+        else if (isAstr && ASTR_BI[t]) c = 'bi';
         else if (JS_BI[t]) c = 'bi';
         else if (src.charAt(j) === '(') c = 'fn';
         else if (/^[A-Z]/.test(t)) c = 'type';
@@ -1935,7 +1945,7 @@ https://omnicode.vercel.app/clr?theme=gruvbox&bgcolor=${getcssv("--bg")}&gutcolo
   function setLang(st, lang, silent) {
     st.lang = normLang(lang);
     [].forEach.call(st.root.querySelectorAll('[data-lang]'), function (b) { b.classList.toggle('on', b.dataset.lang === st.lang); });
-    if (st.lang === 'canvas' && st.live) toggleLive(st);
+    if (runsInCanvas(st.lang) && st.live) toggleLive(st);
     st.render();
     if (!silent) status(st, 'linguagem: ' + st.lang);
   }
@@ -1956,7 +1966,7 @@ https://omnicode.vercel.app/clr?theme=gruvbox&bgcolor=${getcssv("--bg")}&gutcolo
 
   // ---------------------------------------------------------------- Live
   function toggleLive(st) {
-    if (!st.live && st.lang === 'canvas') { status(st, 'Live não roda no modo Canvas (o código iria direto para o ambiente a cada pausa)', 'err'); return; }
+    if (!st.live && runsInCanvas(st.lang)) { status(st, 'Live não roda nos modos Canvas e Astr (o código iria direto para o ambiente a cada pausa)', 'err'); return; }
     st.live = !st.live;
     clearTimeout(st.timer);
     st.liveBtn.classList.toggle('on', st.live);
@@ -2245,6 +2255,7 @@ https://omnicode.vercel.app/clr?theme=gruvbox&bgcolor=${getcssv("--bg")}&gutcolo
     var code = st.ta.value, lang = st.lang;
     st.errLine = 0; renderGutter(st);
     if (lang === 'canvas') { if (!fromLive) runCanvas(st, code); return; }
+    if (lang === 'astr') { if (!fromLive) runAstr(st, code); return; }
     var go = function (err, js, diags) {
       if (err) { status(st, '✗ ' + err.message, 'err'); return; }
       var r = same ? aliveRun(st.lastRun) : null;
@@ -2284,6 +2295,27 @@ https://omnicode.vercel.app/clr?theme=gruvbox&bgcolor=${getcssv("--bg")}&gutcolo
     }
   }
 
+  // "astr": igual ao "canvas", mas antes garante o Asteroids Engine carregado
+  // (o engine declara a global astrisalreadyloaded = true; enquanto ela não existir, ele não foi carregado)
+  var astrWaiting = null;
+  function ensureAstr(cb) {
+    if (typeof window.astrisalreadyloaded !== 'undefined') return cb(null);
+    if (astrWaiting) { astrWaiting.push(cb); return; } // já está carregando: espera a mesma carga
+    astrWaiting = [cb];
+    loadScript(window.CODE_LIBS.astr, function () {
+      var w = astrWaiting; astrWaiting = null;
+      var err = typeof window.astrisalreadyloaded === 'undefined' ? new Error('o Asteroids Engine carregou, mas não definiu astrisalreadyloaded') : null;
+      w.forEach(function (f) { f(err); });
+    }, function (err) { var w = astrWaiting; astrWaiting = null; w.forEach(function (f) { f(err); }); });
+  }
+  function runAstr(st, code) {
+    if (typeof window.astrisalreadyloaded === 'undefined') status(st, 'carregando o Asteroids Engine…');
+    ensureAstr(function (err) {
+      if (err) { status(st, '✗ ' + err.message, 'err'); return; }
+      runCanvas(st, code);
+    });
+  }
+
   function emitFrom(st, v) {
     if (!st || !st.outApi) return;
     if (st.outApi.send(v)) status(st, '↗ $_DATAOUT enviado', 'ok');
@@ -2303,7 +2335,7 @@ https://omnicode.vercel.app/clr?theme=gruvbox&bgcolor=${getcssv("--bg")}&gutcolo
       } catch (e) { conLine(r, 'error', '$_ONDATA: ' + e.message); }
     });
     // sem $_ONDATA: no modo Live o código roda de novo para usar o dado novo
-    if (!handled && st.live && st.lang !== 'canvas') execute(st, true, true);
+    if (!handled && st.live && !runsInCanvas(st.lang)) execute(st, true, true);
   }
 
   // ---- funções chamadas de dentro do iframe ----
@@ -2342,7 +2374,7 @@ https://omnicode.vercel.app/clr?theme=gruvbox&bgcolor=${getcssv("--bg")}&gutcolo
       if (!f) return;
       f.text().then(function (txt) {
         var lg = langFromFilename(f.name);
-        if (lg && lg !== st.lang && !(st.lang === 'P5' || st.lang === 'canvas')) setLang(st, lg, true);
+        if (lg && lg !== st.lang && !(st.lang === 'P5' || runsInCanvas(st.lang))) setLang(st, lg, true);
         setValue(st, txt);
         status(st, '✓ ' + f.name, 'ok');
       });
