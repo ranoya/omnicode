@@ -3,13 +3,12 @@
 //
 // Exemplo do Asteroids Engine rodando dentro do Omnigraph / Omnicode Canvas
 //
-
-if (typeof typeof astrisalreadyloaded === "undefined") {
-    
-    // Carrega o Engine no Canvas, caso já não esteja carregado
-    loadscript("https://astr2dengine.vercel.app/asteroids.js");
-   
-}
+// O mesmo código, colocado em um documento HTML que carregue a biblioteca através de
+// <script src="https://astr2dengine.vercel.app/asteroids.js"><\/script>
+// também funciona, e está disponível em:
+//
+// https://astr2dengine.vercel.app/rali.html
+//
 
 
 const T = 60;                             // tamanho de cada casa do labirinto
