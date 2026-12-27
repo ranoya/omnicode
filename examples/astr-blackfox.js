@@ -12,17 +12,32 @@ const LARGURA = 4800;                     // distância até o cenário se repet
 const LT = 8800, RELEVO = LARGURA / LT;   // o terreno é desenhado com LT de largura (múltiplo de 8800) e encolhido para caber: aqui, 55%
 const SEMENTE = Math.floor(Math.random() * 1e6);     // um número fixo aqui repete sempre o mesmo terreno
 const ESC = 0.55, ESC_INIMIGO = 0.8;      // tamanho das naves e dos inimigos em relação aos desenhos originais
-const PRIMEIRO_MASTER = 60, ENTRE_MASTERS = 90;          // em segundos de jogo: a nave master é rara
-const PRIMEIRO_BEHEMOTH = 100, ENTRE_BEHEMOTHS = 130;    // o behemoth é mais raro ainda. Os dois relógios param enquanto um deles está em cena
+// quando cada acontecimento aparece pela primeira vez e de quanto em quanto tempo volta, em segundos. O relógio de todos para
+// enquanto um deles está em cena, e entre um e outro há sempre um respiro: nunca dois ao mesmo tempo
+const VIDA_BEHEMOTH = 420;                // quantos tiros comuns ele aguenta
+const AGENDA = { vulcao: [20, 65], master: [45, 90], tempestade: [75, 95], behemoth: [100, 110] };
 
 // ---- opções: a janela "Opções" muda estes valores durante o jogo ----
-let opcoes = { som: true, velocidade: 2 };
+let opcoes = { som: true, velocidade: 2, tema: "default", claroes: true };
 try { Object.assign(opcoes, JSON.parse(localStorage.getItem("blackfox:ajustes")) || {}); } catch (e) {}
-const PRETO = "#141517", COR = { portador: "#e88a00", perigo: "#dc3b2a", brilho: "#ffffff" };
-let escuro = false;                       // o fundo da página ou do Canvas é escuro?
-function aplicarCores() {                 // o terreno é transparente. Num tema escuro, o preto sumiria: os tons se invertem
-  Object.assign(COR, escuro ? { tinta: "#d9dae0", nave: "#f4f4f6", inimigo: "#f4f4f6", sombra: "rgba(0,0,0,0.5)", sombraChao: "rgba(0,0,0,0.38)", mata: "#5b5d66", agua: "#24485a", nuvem: "#ffffff", nuvemForte: 0.3, nuvemSombra: 0.3 }
-    : { tinta: "#26282b", nave: PRETO, inimigo: PRETO, sombra: "rgba(38,40,43,0.30)", sombraChao: "rgba(38,40,43,0.20)", mata: "#a4a4a6", agua: "#b9cbd1", nuvem: "#7d7f88", nuvemForte: 0.42, nuvemSombra: 0.1 });
+const PRETO = "#141517", COR = {};
+const CLARO = { escuro: false, fundo: "#f7f8fa", tinta: "#26282b", nave: PRETO, inimigo: PRETO, sombra: "rgba(38,40,43,0.30)", sombraChao: "rgba(38,40,43,0.20)", tom: 0.2, mata: "#a4a4a6", agua: "#b9cbd1", brilho: "#ffffff",
+  nuvem: "#7d7f88", nuvemForte: 0.42, nuvemSombra: 0.1, portador: "#e88a00", perigo: "#dc3b2a", lava: "#ff0000", cume: "#a0a0a0", raio: "#4b3cff", clarao: "#ffffff", matiz: null };
+const ESCURO = Object.assign({}, CLARO, { escuro: true, cume: null, fundo: "#141519", tinta: "#d9dae0", nave: "#f4f4f6", inimigo: "#f4f4f6", sombra: "rgba(0,0,0,0.5)", sombraChao: "rgba(0,0,0,0.38)", tom: 0.42, mata: "#5b5d66", agua: "#24485a", nuvem: "#ffffff", nuvemForte: 0.3, nuvemSombra: 0.3, raio: "#9fb2ff" });
+// Cada tema diz só o que muda em relação ao claro ou ao escuro. "default" não pinta o fundo: acompanha a página ou o Canvas
+const TEMAS = {
+  "default": { nome: "Default" },
+  snow: { nome: "Snow", cores: CLARO },
+  night: { nome: "Night", cores: ESCURO },
+  infrared: { nome: "Infrared", cores: Object.assign({}, ESCURO, { fundo: "#220b0c", tinta: "#d0463f", nave: "#fff3f0", inimigo: "#fff3f0", mata: "#8b2e2e", agua: "#5e2020", brilho: "#ffd3cb", sombra: "rgba(10,0,0,0.55)", sombraChao: "rgba(10,0,0,0.45)", nuvem: "#b83c3c", nuvemForte: 0.52, portador: "#ff9c7a", perigo: "#ff5140", raio: "#ff9d85", clarao: "#ffe6e0", matiz: [350, 45] }) },
+  terracota: { nome: "Terracota", cores: Object.assign({}, CLARO, { agua: "#dbb7a5", brilho: "#000000" }) },
+  military: { nome: "Military", cores: Object.assign({}, CLARO, { fundo: "#eef0e6", cume: "#a2a98e", tinta: "#3b4f1e", mata: "#8f9e6e", agua: "#9cb47c", brilho: "#1f2813", sombra: "rgba(40,50,20,0.32)", sombraChao: "rgba(40,50,20,0.22)", nuvem: "#77805f" }) },
+  riverraid: { nome: "River Raid", cores: Object.assign({}, CLARO, { fundo: "#6a9e41", cume: null, tinta: "#4a2708", mata: "#7b5226", agua: "#2730bd", brilho: "#ffffff", sombra: "rgba(22,36,8,0.40)", sombraChao: "rgba(22,36,8,0.30)", tom: 0.3, nuvem: "#ffffff", nuvemForte: 0.5, nuvemSombra: 0.16, portador: "#ffd21f", perigo: "#d8261c", raio: "#fff36b" }) }
+};
+if (!TEMAS[opcoes.tema]) opcoes.tema = "default";
+let paginaEscura = false, escuro = false, corCume = "#ffffff";       // paginaEscura: o fundo da página ou do Canvas é escuro?
+function aplicarCores() {                 // com o fundo transparente, num tema escuro o preto sumiria: os tons se invertem
+  let t = TEMAS[opcoes.tema].cores; Object.assign(COR, t || (paginaEscura ? ESCURO : CLARO)); if (!t) COR.fundo = null; escuro = COR.escuro; corCume = null;
 }
 aplicarCores();
 
@@ -71,6 +86,37 @@ function alturaBase(x, y, agua) {
   let h = 0.5 * ruido(x, y, 800, 1) + 0.33 * ruido(x, y, 275, 2) + 0.17 * ruido(x, y, 100, 3);
   return h - Math.max(0, agua + 0.9) * 0.4;
 }
+// O vulcão faz parte do relevo. Onde ele está, não há água nem outras montanhas, e o que passaria por baixo dele o contorna:
+// a paisagem em volta é "empurrada" para fora da base.
+const VULCAO = {
+  cotas: [[111, 1194, 395, 1050, 551, 870, 763, 714, 899, 562, 1043, 430, 1131, 230, 1195, -86, 1155, -202, 1091, -346, 991, -430, 871, -610, 667, -690, 467, -794, 367, -886, 263, -1014, 11, -1110, -209, -1110, -325, -1058, -557, -1014, -633, -918, -909, -718, -1261, -610, -1349, -506, -1489, -310, -1461, -146, -1349, -50, -1109, 170, -1049, 322, -969, 562, -933, 782, -825, 954, -669, 1050, -541, 1194, -409, 1238, -233, 1294, -97, 1262],
+    [-933, -558, -761, -610, -697, -678, -533, -862, -325, -906, -173, -962, 171, -882, 251, -786, 407, -702, 515, -590, 623, -378, 695, -302, 843, -186, 879, -42, 879, 182, 811, 354, 647, 558, 451, 710, 407, 786, 291, 850, 151, 914, 19, 850, -137, 878, -253, 878, -325, 830, -433, 710, -673, 650, -761, 502, -813, 378, -761, 154, -813, 34, -905, -114, -1077, -302, -1077, -414, -997, -502],
+    [-655, -453, -520, -497, -469, -555, -341, -712, -178, -749, -59, -796, 211, -729, 274, -647, 396, -576, 481, -480, 566, -300, 622, -236, 738, -137, 767, -15, 767, 176, 713, 322, 585, 495, 431, 624, 396, 689, 305, 743, 196, 798, 92, 743, -30, 767, -121, 767, -178, 726, -262, 624, -451, 573, -520, 447, -560, 342, -520, 152, -560, 50, -633, -76, -767, -236, -767, -331, -705, -406],
+    [-564, -389, -453, -434, -413, -488, -311, -634, -176, -673, -78, -720, 150, -667, 205, -596, 310, -535, 384, -451, 462, -291, 511, -234, 612, -149, 640, -39, 647, 134, 607, 268, 506, 429, 382, 551, 356, 611, 282, 663, 192, 716, 103, 670, 2, 696, -74, 699, -123, 664, -197, 574, -356, 535, -418, 423, -456, 329, -429, 155, -467, 64, -532, -48, -650, -188, -654, -274, -604, -344]],
+  borda: [-217, -309, -77, -379, 108, -379, 140, -309, 278, -237, 345, -162, 345, -10, 358, 76, 278, 166, 250, 235, 151, 354, 67, 382, 28, 354, 13, 324, -77, 296, -142, 324, -164, 296, -231, 278, -289, 214, -289, 136, -308, 58, -354, -10, -354, -86, -308, -177, -267, -207, -246, -265],
+  lava: [-60, -299, -171, -244, -194, -209, -211, -163, -243, -139, -279, -68, -279, -8, -243, 46, -228, 108, -228, 169, -182, 220, -129, 233, -112, 255, -60, 233, 10, 255, 22, 279, 53, 301, 119, 279, 198, 186, 220, 131, 283, 60, 273, -8, 273, -127, 220, -187, 111, -244, 85, -299],
+  sombra: [-265, -12, -288, 138, -307, 60, -354, -10, -354, -86, -308, -177, -268, -207, -246, -264, -217, -310, -77, -379, 108, -379, 140, -309, 279, -237, 345, -161, 345, -11, 358, 74, 278, 166, 262, 205, 280, 66, 265, -12, 254, -118, 214, -166, 112, -224, 78, -264, -50, -270, -141, -236, -164, -212, -191, -158, -219, -136, -265, -64],
+  riscos: [[66, 380, 71, 475], [150, 352, 243, 428], [250, 234, 373, 300], [27, 354, -31, 441], [12, 323, -60, 406], [-76, 295, -81, 379], [-163, 295, -226, 384], [-288, 213, -378, 278], [-288, 136, -435, 160], [-308, 58, -486, 136], [-353, -10, -458, 43], [-353, -86, -489, -98], [-308, -176, -413, -235], [-267, -206, -354, -281], [-246, -264, -324, -283], [-218, -308, -316, -398], [-76, -378, -134, -579], [107, -379, 218, -537], [139, -309, 284, -360], [277, -237, 324, -310], [344, -161, 399, -193], [344, -10, 435, -5], [358, 74, 478, 136], [-142, 323, -128, 387], [-230, 277, -269, 365]]
+};
+let vulcoes = [];                         // x e y do centro, na medida do terreno; e: escala do desenho
+const RAIO_BASE = [];                     // a distância do centro até a linha mais externa, em 90 direções
+for (let i = 0; i < 90; i++) {
+  let a = i / 90 * Math.PI * 2, c = Math.cos(a), s = Math.sin(a), p = VULCAO.cotas[0], m = 900;
+  for (let k = 0; k < p.length; k += 2) {
+    let x1 = p[k], y1 = p[k + 1], x2 = p[(k + 2) % p.length], y2 = p[(k + 3) % p.length], d = c * (y2 - y1) - s * (x2 - x1); if (!d) continue;
+    let u = (x1 * (y2 - y1) - y1 * (x2 - x1)) / d, w = (x1 * s - y1 * c) / d; if (u > 0 && w >= 0 && w <= 1) m = u;
+  }
+  RAIO_BASE.push(m);
+}
+function amostra(x, y) {                  // água e altura num ponto do terreno
+  for (let i = 0; i < vulcoes.length; i++) {
+    let v = vulcoes[i], dx = ((x - v.x) % LT + LT * 1.5) % LT - LT / 2, dy = y - v.y, d = Math.hypot(dx, dy); if (d > v.e / RELEVO * 3400) continue;
+    let t = (Math.atan2(dy, dx) / Math.PI * 45 + 90) % 90, j = Math.floor(t), R = (RAIO_BASE[j] * (1 - t + j) + RAIO_BASE[(j + 1) % 90] * (t - j)) * v.e / RELEVO, p = d / R; if (p > 2.1) continue;
+    let k = p < 1.1 ? 1 : (0.25 + (p - 1.1) * 1.85) / p, X = v.x + dx * k, Y = v.y + dy * k, a = aguaEm(X, Y), h = alturaBase(X, Y, a);
+    return [Math.min(a, (p - 1.14) * 4), p < 1.25 ? Math.max(Math.min(h, 0.45), Math.min(0.64, 0.6 + (1 - p) * 1.2)) : h];
+  }
+  let a = aguaEm(x, y); return [a, alturaBase(x, y, a)];
+}
 // percorre a área em que os valores da grade passam do nível: poligono(pontos) e margem(x1, y1, x2, y2)
 function regiao(vals, cols, lins, casa, nivel, poligono, margem) {
   let P = function (c, l) { return [c * casa, l * casa, vals[l * (cols + 1) + c] - nivel]; };
@@ -118,7 +164,7 @@ function criarFaixa(n) {
   let topo = -(n + 1) * FAIXA, A = [], H = [], F = { brilhos: [], A: A, H: H };
   PARTES.forEach(function (k) { F[k] = new Path2D(); });
   for (let l = 0; l <= NL; l++) for (let c = 0; c <= NC; c++) {
-    let x = (c % NC) * CASA, y = topo + l * CASA, a = aguaEm(x, y); A.push(a); H.push(alturaBase(x, y, a));
+    let x = (c % NC) * CASA, y = topo + l * CASA, q = amostra(x, y); A.push(q[0]); H.push(q[1]);
   }
   let sorte = 0, r = function () { return acaso(n, sorte++, 11); };
   let noChao = function (x, y) { let i = Math.round(y / CASA) * (NC + 1) + Math.round(x / CASA) % NC; return A[i] < -0.12 && H[i] < N1 - 0.02; };
@@ -179,9 +225,9 @@ function altura(x, y) {                   // 0 planície e água, 1 planalto, 2 
 // O terreno não é redesenhado a cada quadro: ele é pintado uma vez, em ladrilhos, e os ladrilhos é que descem na tela.
 // De longe, cada ladrilho cobre uma área maior.
 const SOMBRA_CIMA = 0.5, SOMBRA_BAIXO = 2, SOMBRA_RIO = 1 / 3;
-let sombraViva = true, ritmo = { antes: 0, soma: 0, n: 0 };
+let sombraViva = true, ritmo = { antes: 0, soma: 0, n: 0, media: 16 };
 function vigiarRitmo() {                  // se o aparelho não dá conta (menos de 38 quadros por segundo), as sombras param de crescer
-  let agora = performance.now(), d = agora - ritmo.antes; ritmo.antes = agora; if (!sombraViva || d > 400) return;
+  let agora = performance.now(), d = agora - ritmo.antes; ritmo.antes = agora; if (d < 400) ritmo.media += (d - ritmo.media) * 0.03; if (!sombraViva || d > 400 || tempestade) return;
   ritmo.soma += d; if (++ritmo.n < 120) return;
   if (ritmo.soma / ritmo.n > 26) { sombraViva = false; ladrilhos.clear(); } ritmo.soma = ritmo.n = 0;
 }
@@ -238,7 +284,8 @@ camada(function (ctx) {
   vigiarRitmo();
   if (palco) medirVista();                // de novo: a tela acabou de acompanhar a nave
   let texto = parseInt(String(ctx.fillStyle).slice(1, 7), 16), noite = ((texto >> 8) & 255) > 128;     // letra clara: fundo escuro
-  if (noite !== escuro) { escuro = noite; aplicarCores(); ladrilhos.clear(); }
+  if (noite !== paginaEscura) { paginaEscura = noite; aplicarCores(); ladrilhos.clear(); }
+  if (COR.fundo) { ctx.fillStyle = COR.fundo; ctx.fillRect(vista.l, vista.t, vista.r - vista.l, vista.b - vista.t); }
 
   let tr = ctx.getTransform(), escala = tr.a, perto = escala / (window.devicePixelRatio || 1), A = FAIXA * RELEVO;
   let colunas = perto > 0.6 ? 12 : perto > 0.3 ? 6 : 3, linhas = perto > 0.6 ? 1 : perto > 0.3 ? 2 : 4, lw = LARGURA / colunas, lh = A * linhas;
@@ -247,7 +294,7 @@ camada(function (ctx) {
   for (let n = j0 * linhas - 1; n <= (j1 + 1) * linhas; n++) if (!faixas[n]) faixas[n] = criarFaixa(n);
   ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
   let Y = function (j) { return Math.round((rolagem - j * lh) * escala + tr.f); }, X = function (i) { return Math.round(i * lw * escala + tr.e); };
-  let cresce = sombraViva ? (SOMBRA_BAIXO - SOMBRA_CIMA) / ctx.canvas.height : 0, tom = escuro ? 0.42 : 0.2, passo = 0.8 * (window.devicePixelRatio || 1), refaz = 6;
+  let cresce = sombraViva ? (SOMBRA_BAIXO - SOMBRA_CIMA) / ctx.canvas.height : 0, tom = COR.tom, passo = 0.8 * (window.devicePixelRatio || 1), refaz = 6;
   for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
     let col = ((i % colunas) + colunas) % colunas, chave = colunas + ":" + j + ":" + col, L = ladrilhos.get(chave);
     if (!L) { L = { cv: document.createElement("canvas"), escala: 0 }; ladrilhos.set(chave, L); }
@@ -268,6 +315,14 @@ camada(function (ctx) {
     copias(p.x * RELEVO + (t - 0.5) * 22 * b.lado, 9, function (x) { niveis[Math.floor(t * 6)].rect(x - 2.2, y - 2.2, 4.4, 4.4); });
   });
   ctx.fillStyle = COR.brilho; niveis.forEach(function (c, i) { ctx.globalAlpha = 0.08 + i * 0.18; ctx.fill(c); });
+});
+
+// ---- a base do vulcão: linhas de cota ----
+camada(function (ctx) {
+  cadaVulcao(function (v, x) {
+    ctx.strokeStyle = COR.tinta; ctx.lineWidth = finaLinha(ctx) * 1.2; ctx.globalAlpha = 0.75;
+    VULCAO.cotas.forEach(function (p, i) { contorno(ctx, p, posVulcao(v, ALTURAS[i], x), v.e); ctx.stroke(); }); ctx.globalAlpha = 1;
+  });
 });
 
 // ---- marcas de queda, que ficam no chão ----
@@ -317,7 +372,7 @@ function cadaNuvem(ctx, alta, dx, dy, f) {
   });
 }
 function imagem(n, cor, escala) {          // a trama já pintada, refeita só quando a cor ou o zoom mudam
-  let chave = cor + escala, k = cor === COR.nuvem ? "clara" : "sombra", I = n[k];
+  let chave = cor + escala, k = cor === COR.nuvem ? "clara" : "sombra"; n = n.arte || n; let I = n[k];      // arte: a imagem que várias nuvens iguais repartem
   if (I && I.chave === chave) return I.cv;
   if (I && I.cor === cor && tempo - I.quando < 12) return I.cv;
   I = n[k] = { chave: chave, cor: cor, quando: tempo, cv: I ? I.cv : document.createElement("canvas") };
@@ -328,10 +383,153 @@ function imagem(n, cor, escala) {          // a trama já pintada, refeita só q
 function pintarNuvens(alta) {
   return function (ctx) {
     let e = ctx.getTransform().a;
-    cadaNuvem(ctx, alta, 0, 0, function (n) { ctx.globalAlpha = COR.nuvemForte * (alta ? 0.8 : 1); ctx.drawImage(imagem(n, COR.nuvem, e * n.e), 0, 0, n.f.w, n.f.h); });
+    cadaNuvem(ctx, alta, 0, 0, function (n) { ctx.globalAlpha = Math.min(0.8, COR.nuvemForte * (alta ? 0.8 : 1) * (n.densa || 1)); ctx.drawImage(imagem(n, COR.nuvem, e * n.e), 0, 0, n.f.w, n.f.h); });
   };
 }
-camada(function (ctx) { let e = ctx.getTransform().a; cadaNuvem(ctx, null, 60, 105, function (n) { ctx.globalAlpha = COR.nuvemSombra; ctx.drawImage(imagem(n, "#1b1c1f", e * n.e * 0.7), 0, 0, n.f.w, n.f.h); }); });
+camada(function (ctx) { let e = ctx.getTransform().a; cadaNuvem(ctx, null, 60, 105, function (n) { if (n.passa) return; ctx.globalAlpha = COR.nuvemSombra; ctx.drawImage(imagem(n, "#1b1c1f", e * n.e * 0.7), 0, 0, n.f.w, n.f.h); }); });
+
+let artes = {};
+function arteDe(i, e) { return artes[i + ":" + e] || (artes[i + ":" + e] = { f: formas[i] }); }
+
+// ======================================================================== O VULCÃO
+// A base são linhas de cota, no chão. O cume fica acima das nuvens, e nada passa por ele. Quanto mais alta a cota, mais ela
+// se desloca na tela, como numa câmera de verdade: é isso que dá volume ao cone.
+const ALTURAS = [0, 0.3, 0.5, 0.62];
+function posVulcao(v, h, x) {             // o centro do desenho na altura h (0: chão; 1: cume). x: qual repetição do mundo
+  let y = v.y * RELEVO + rolagem; if (x === undefined) x = cam.x + dist(v.x * RELEVO, cam.x);
+  return { x: x + h * 170 * Math.tanh((x - cam.x) / 800), y: y + h * 170 * Math.tanh((y - (vista.t + vista.b) / 2) / 800) };
+}
+function contorno(ctx, p, q, e, abre) { if (!abre) ctx.beginPath(); for (let i = 0; i < p.length; i += 2) { let X = q.x + p[i] * e, Y = q.y + p[i + 1] * e; if (i) ctx.lineTo(X, Y); else ctx.moveTo(X, Y); } ctx.closePath(); }
+function cadaVulcao(f) { vulcoes.forEach(function (v) { let y = v.y * RELEVO + rolagem, R = 1500 * v.e; if (y > vista.t - R && y < vista.b + R) copias(v.x * RELEVO, R + 170, function (x) { f(v, x); }); }); }
+function finaLinha(ctx) { return Math.max(1, 0.55 * (window.devicePixelRatio || 1) / ctx.getTransform().a); }
+function novoVulcao() {                   // nasce acima do que já foi criado do terreno, um pouco ao lado da nave
+  let topo = Math.max.apply(null, Object.keys(faixas).map(Number).concat(Math.ceil((rolagem - vista.t) / FAIXA / RELEVO))) + 1, e = 0.5 * limite((vista.r - vista.l) / 1100, 0.6, 1), n = ++vezes.vulcao;
+  let v = { x: (((nave.x + entre(70, 210) * (Math.random() < 0.5 ? -1 : 1)) / RELEVO) % LT + LT) % LT, y: -topo * FAIXA - 3400 * e / RELEVO, e: e, ativo: n > 1, t: 0, nuvens: [] };
+  for (let i = 0; i < 9; i++) { let a = i / 9 * Math.PI * 2 + entre(-0.25, 0.25), d = entre(480, 760); v.nuvens.push({ arte: arteDe(i, e), x: Math.cos(a) * d, y: Math.sin(a) * d, vira: i % 2 ? 1 : -1, fase: entre(0, 6), h: entre(0.62, 0.85) }); }
+  vulcoes.push(v);
+}
+function noCume(x, y, r) {                // o ponto, com folga r, encosta no cume de algum vulcão?
+  return vulcoes.some(function (v) {
+    let q = posVulcao(v, 1), dx = dist(x, q.x), dy = y - q.y; if (Math.hypot(dx, dy) > 420 * v.e + r) return false;
+    for (let k = 0; k < 9; k++) {
+      let X = (dx + (k ? Math.cos(k * Math.PI / 4) * r : 0)) / v.e, Y = (dy + (k ? Math.sin(k * Math.PI / 4) * r : 0)) / v.e, p = VULCAO.borda, dentro = false;
+      for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) if ((p[i + 1] > Y) !== (p[j + 1] > Y) && X < (p[j] - p[i]) * (Y - p[i + 1]) / (p[j + 1] - p[i + 1]) + p[i]) dentro = !dentro;
+      if (dentro) return true;
+    }
+    return false;
+  });
+}
+function desenharCume(ctx, v, x) {
+  let e = v.e, q = posVulcao(v, 1, x), meio = posVulcao(v, 0.74, x), fundo = posVulcao(v, 0.9, x), esc = ctx.getTransform().a;
+  v.nuvens.forEach(function (n) {         // o anel de nuvens, logo abaixo do cume
+    let p = posVulcao(v, n.h, x), F = n.arte.f, k = 1.5 * e; ctx.save(); ctx.translate(p.x + n.x * e + Math.sin(tempo * 0.008 + n.fase) * 12, p.y + n.y * e); ctx.scale(k * n.vira, k); ctx.globalAlpha = Math.min(0.75, COR.nuvemForte * 1.15);
+    ctx.drawImage(imagem(n, COR.nuvem, esc * k), -F.w / 2, -F.h / 2, F.w, F.h); ctx.restore();
+  });
+  ctx.fillStyle = COR.sombra; contorno(ctx, VULCAO.borda, { x: q.x + 34, y: q.y + 56 }, e); ctx.fill();
+  ctx.strokeStyle = COR.tinta; ctx.lineWidth = finaLinha(ctx); ctx.globalAlpha = 0.8; ctx.beginPath();
+  VULCAO.riscos.forEach(function (l) { ctx.moveTo(q.x + l[0] * e, q.y + l[1] * e); ctx.lineTo(meio.x + l[2] * e, meio.y + l[3] * e); }); ctx.stroke(); ctx.globalAlpha = 1;
+  ctx.fillStyle = corCume || (corCume = corDoCume()); contorno(ctx, VULCAO.borda, q, e); ctx.fill();
+  ctx.save(); ctx.clip();
+  let ferve = v.ativo ? 1 + 0.05 * Math.sin(tempo * 0.11) + 0.025 * Math.sin(tempo * 0.29) : 1;      // em erupção, a lava pulsa
+  ctx.fillStyle = COR.lava; contorno(ctx, VULCAO.lava, fundo, e * ferve); ctx.fill();
+  ctx.fillStyle = "rgba(20,20,24,0.5)"; contorno(ctx, VULCAO.sombra, q, e); ctx.fill(); ctx.restore();
+  ctx.strokeStyle = COR.tinta; ctx.lineWidth = finaLinha(ctx) * 1.3; contorno(ctx, VULCAO.borda, q, e); ctx.stroke();
+}
+function corDoCume() {                    // sempre sólida: a cor "cume" do tema ou, sem ela, a do terreno. Com o terreno transparente, a do fundo da página
+  if (COR.cume) return COR.cume;
+  let c = COR.fundo, el = palco._el, L = lapis;
+  for (; !c && el; el = el.parentElement) { let b = getComputedStyle(el).backgroundColor; if (b && b !== "transparent" && !/,\s*0\)$/.test(b)) c = b; }
+  let hex = function (k) { L.fillStyle = "#000"; L.fillStyle = k; return parseInt(String(L.fillStyle).slice(1, 7), 16) || 0; }, a = hex(c || (escuro ? "#141519" : "#ffffff")), b = hex(COR.tinta);
+  return "rgb(" + [16, 8, 0].map(function (k) { return Math.round(((a >> k) & 255) * 0.95 + ((b >> k) & 255) * 0.05); }).join() + ")";
+}
+// A erupção: pedras incandescentes, vistas de cima. Sobem e caem em arco: saem devagar, passam depressa pelo meio do caminho
+// e chegam devagar. No alto, estão mais perto da câmera: ficam maiores, e a sombra se afasta.
+let pedras = [];
+function lancarPedra(q, e) {
+  let a = entre(0, 6.283), d = entre(170, 760), b = entre(0, 90) * e, x = q.x + Math.cos(a) * b, y = q.y + Math.sin(a) * b;
+  pedras.push({ x0: x, y0: y - rolagem, dx: Math.cos(a) * d, dy: Math.sin(a) * d, curva: entre(-70, 70), t: 0, dura: entre(85, 125) + d * 0.09, giro: entre(-0.2, 0.2), x: x, y: y, alto: 0 });
+}
+function moverVulcoes() {
+  vulcoes = vulcoes.filter(function (v) { return v.y * RELEVO + rolagem < vista.b + 5000; });
+  vulcoes.forEach(function (v) {
+    let q = posVulcao(v, 1); v.t++; if (!v.ativo || q.y < vista.t - 260 || q.y > vista.b + 260) return;
+    if (v.proxima === undefined || --v.proxima <= 0) {        // rajadas irregulares: ora poucas, ora muitas
+      let n = Math.random() < 0.25 ? 11 : 3 + Math.floor(Math.random() * 4); v.proxima = Math.floor(entre(22, 62)); for (let i = 0; i < n; i++) lancarPedra(q, v.e);
+      if (Math.abs(dist(q.x, cam.x)) < 1100) palco.playSound({ wave: "noise", from: 420, to: 40, time: 0.35 + n * 0.05, volume: 0.05 + n * 0.012 });
+    }
+  });
+  pedras = pedras.filter(function (p) {
+    let u = ++p.t / p.dura, k = u * u * (3 - 2 * u), c = Math.sin(Math.PI * u) * p.curva, d = Math.hypot(p.dx, p.dy);
+    p.x = p.x0 + p.dx * k - p.dy / d * c; p.y = p.y0 + rolagem + p.dy * k + p.dx / d * c; p.alto = Math.sin(Math.PI * u);
+    if (u >= 1) { fumacinha(p.x, p.y); marcar(p.x, p.y, 5); return false; }
+    return true;
+  });
+}
+
+// ======================================================================== A TEMPESTADE
+// Um trecho muito nublado, em cima e embaixo da nave. Na primeira vez, só clarões; depois, também raios elétricos.
+let tempestade = null, faiscas = [], clarao = { t: 99, forca: 0 };
+function comecarTempestade() { vezes.tempestade++; tempestade = { t: 0, dura: vezes.tempestade === 1 ? 1260 : 1620, nuvem: 0, luz: 200, raio: 260 }; }
+function piscarCeu(forca) { clarao = { t: 0, forca: opcoes.claroes ? forca : 0.18 }; }
+function moverTempestade() {
+  clarao.t++; let W = vista.r - vista.l, H = vista.b - vista.t, T = tempestade;
+  if (T && ++T.t < T.dura) {
+    if (--T.nuvem <= 0 && nuvens.length < 130) {
+      T.nuvem = 27 * (2 / opcoes.velocidade) * limite(1000 / W, 0.12, 1.6) * (ritmo.media > 27 ? 1.7 : 1);      // num aparelho lento, menos nuvens
+      let i = Math.floor(Math.random() * formas.length), alta = Math.random() < 0.58, e = alta ? 1.45 : 1; nuvens.push({ f: formas[i], arte: arteDe(i, e), alta: alta, e: e, v: alta ? 1.8 : 0.7, vira: Math.random() < 0.5 ? -1 : 1, x: cam.x + entre(-0.5, 0.5) * (W + 700), y: vista.t - formas[i].h * e / 2, densa: 1.7, passa: true });
+    }
+    if (--T.luz <= 0) {                   // um clarão duplo, no máximo a cada três segundos: piscar mais do que isso pode fazer mal a quem é sensível à luz
+      T.luz = entre(190, 330) * (vezes.tempestade > 1 ? 1.6 : 1); piscarCeu(1);
+      palco.playSound({ wave: "noise", from: 700, to: 35, time: 1.7, volume: opcoes.claroes ? 0.24 : 0.12 });
+    }
+    if (vezes.tempestade > 1 && --T.raio <= 0 && T.t < T.dura - 60) { T.raio = entre(75, 135); novaFaisca(); }
+  } else if (T) tempestade = null;
+  faiscas = faiscas.filter(function (f) {
+    f.t++; f.dy += opcoes.velocidade * 0.6;
+    if (f.t === 1) palco.playSound({ wave: "sawtooth", from: 90, to: 900, time: CARGA / 60, volume: 0.025, sustain: true });
+    if (f.t === CARGA) { palco.playSound({ wave: "noise", from: 9000, to: 120, time: 0.45, volume: 0.22 }); palco.playSound({ wave: "square", from: 170, to: 40, time: 0.25, volume: 0.07 }); if (clarao.t > 90) piscarCeu(0.3); }
+    return f.t < CARGA + 34;
+  });
+}
+const CARGA = 75;                         // quadros de aviso antes da descarga
+function novaFaisca() {                   // um raio com ramificações, como raízes, de um ponto a outro das nuvens
+  let W = Math.min(1500, vista.r - vista.l), H = vista.b - vista.t, a = entre(-0.9, 0.9) + (Math.random() < 0.5 ? Math.PI : 0), comp = limite(W * entre(0.5, 0.8), 260, 900);
+  let cx = cam.x + entre(-0.3, 0.3) * W, cy = (vista.t + vista.b) / 2 + entre(-0.28, 0.22) * Math.min(H, 900), f = { t: 0, dy: 0, traco: [], fim: 0 };
+  (function ramo(x, y, a, comp, larg, desde, nivel) {
+    let n = Math.max(3, Math.round(comp / 34)), passo = comp / n, desvio = 0;
+    for (let i = 0; i < n; i++) {
+      desvio = desvio * 0.55 + entre(-0.75, 0.75); let b = a + desvio, X = x + Math.cos(b) * passo, Y = y + Math.sin(b) * passo, l = larg * (1 - 0.55 * i / n);
+      f.traco.push([x, y, X, Y, l, desde + i * passo]); f.fim = Math.max(f.fim, desde + (i + 1) * passo); x = X; y = Y;
+      if (nivel < 3 && i > 0 && Math.random() < (nivel ? 0.24 : 0.42)) ramo(x, y, a + entre(0.4, 1) * (Math.random() < 0.5 ? -1 : 1), (comp - i * passo) * entre(0.35, 0.7), l * 0.62, desde + (i + 1) * passo, nivel + 1);
+    }
+    if (!nivel) f.ponta = [x, y];
+  })(cx - Math.cos(a) * comp / 2, cy - Math.sin(a) * comp / 2, a, comp, 7, 0, 0);
+  f.raiz = [f.traco[0][0], f.traco[0][1]]; f.cx = cx; f.raio = comp * 1.2; faiscas.push(f);
+}
+function naFaisca(x, y, r) {              // o ponto está sobre um raio que está descarregando?
+  return faiscas.some(function (f) {
+    if (f.t < CARGA || f.t > CARGA + 16 || Math.abs(dist(x, f.cx)) > f.raio) return false;
+    let X = f.cx + dist(x, f.cx), Y = y - f.dy;
+    return f.traco.some(function (s) { let dx = s[2] - s[0], dy = s[3] - s[1], k = limite(((X - s[0]) * dx + (Y - s[1]) * dy) / (dx * dx + dy * dy), 0, 1); return Math.hypot(X - s[0] - dx * k, Y - s[1] - dy * k) < r + s[4]; });
+  });
+}
+function desenharFaisca(ctx, f) {
+  copias(f.cx, f.raio, function (x) {
+    ctx.save(); ctx.translate(x - f.cx, f.dy); ctx.lineCap = "round"; ctx.lineJoin = "round";
+    let risca = function (cor, alfa, larg, ate) { ctx.strokeStyle = cor; ctx.globalAlpha = alfa; [[4.4, 9], [2.6, 4.4], [0, 2.6]].forEach(function (g) { ctx.beginPath(); let soma = 0, n = 0; f.traco.forEach(function (s) { if (s[4] < g[0] || s[4] >= g[1] || s[5] > ate) return; ctx.moveTo(s[0], s[1]); ctx.lineTo(s[2], s[3]); soma += s[4]; n++; }); if (n) { ctx.lineWidth = larg(soma / n); ctx.stroke(); } }); };
+    if (f.t < CARGA) {                    // o anúncio: o caminho se desenha, fino e trêmulo, e as duas pontas se carregam
+      let u = f.t / CARGA; risca(COR.raio, 0.35 + 0.45 * (Math.floor(f.t / 4) % 2), function () { return 1.6; }, f.fim * u * 1.15);
+      ctx.fillStyle = COR.raio; ctx.globalAlpha = 0.9; [f.raiz, f.ponta].forEach(function (p) { quadrado(ctx, p[0], p[1], 4 + 13 * u + (f.t % 6 < 3 ? 3 : 0), f.t * 0.12); });
+    } else {
+      let u = (f.t - CARGA) / 34, k = f.t % 5 < 3 ? 1 : 0.7; if (u < 0.5) { risca(COR.raio, 0.3, function (l) { return l * 4.6 + 8; }, 1e9); risca(COR.raio, 1, function (l) { return (l * 2.1 + 2) * k; }, 1e9); risca("#fff", 1, function (l) { return Math.max(1.2, l * 0.95) * k; }, 1e9); }
+      else risca(COR.raio, 1.6 * (1 - u), function (l) { return l * 0.8; }, 1e9);
+    }
+    ctx.restore();
+  });
+}
+function forcaDoClarao() {                // dois lampejos: um cheio, uma pausa, outro que se apaga devagar
+  let t = clarao.t, f = t < 9 ? 1 : t < 16 ? 1 - (t - 9) / 7 : t < 21 ? 0 : t < 29 ? 1 : t < 62 ? 1 - (t - 29) / 33 : 0; return f * clarao.forca;
+}
 
 // ======================================================================== SOMBRAS
 // A luz fica acima e à esquerda da tela: quanto mais longe dela, mais a sombra se afasta de quem a projeta.
@@ -448,10 +646,10 @@ function atirar() {
   palco.playSound("shot", longo ? { from: 520, to: 90, time: 0.2, volume: 0.07 } : { volume: 0.045 });
 }
 function saida(r) {                       // de onde sai o raio, em que direção, com que largura e até onde vai
-  let q = r.braco === undefined ? { x: r.e.x, y: r.e.y + r.e.tam * 0.52, a: Math.PI / 2 } : ponta(r.e, r.braco, 106), desce = Math.sin(q.a);
-  q.w = r.meia * limite((desce - 0.12) / 0.25, 0, 1) * limite((r.dura || 80) - r.t, 0, 8) / 8;        // some quando a ponta sobe
-  q.longe = Math.min(2300, (Math.max(vista.b, 800) - q.y) / Math.max(0.1, desce) + 60); return q;
+  let q = r.braco === undefined ? { x: r.e.x, y: r.e.y + r.e.tam * 0.52, a: Math.PI / 2 } : ponta(r.e, r.braco, 106);
+  q.w = r.meia * limite((r.dura || 80) - r.t, 0, 8) / 8; q.longe = r.braco === undefined ? Math.max(vista.b, 800) - q.y + 60 : 2300; return q;
 }
+function faixaDoRaio(ctx, q, x, y, m) { ctx.save(); ctx.translate(x, y); ctx.rotate(q.a - Math.PI / 2); ctx.fillRect(-m, 0, 2 * m, q.longe); ctx.restore(); }
 function bala(x, y, vx, vy) { balas.push({ x: x, y: y, vx: vx, vy: vy, t: 0 }); }
 function mirar(e, v, desvio) {
   if (estado !== "jogando" || !nave.viva) return;
@@ -533,10 +731,12 @@ const DANCAS = {
     if (c === 70 || c === 130) mirar(e, 3.6);
     if (c === 190) raios.push({ e: e, t: 0, meia: 24 });
   },
-  behemoth: function (e) {                // o core gira sem parar; as asas vão e voltam, e os raios saem das pontas que estão para baixo
+  behemoth: function (e) {                // o core gira sem parar; as asas vão e voltam, com um raio em cada ponta, para as três direções
     if (e.fase === 0) { e.y += 2.6; procurar(e, 1.6); if (e.y > -175) { e.fase = 1; e.t = 0; } }
-    else if (e.t > 2100) e.y -= 2.6;
-    else { e.x += limite(dist(nave.x, e.x) * 0.012, -0.9, 0.9); e.y = -175 + Math.sin(e.t * 0.015) * 16; if (e.t % 400 === 60) for (let i = 0; i < 3; i++) raios.push({ e: e, braco: i, t: 0, meia: 21, dura: 270 }); }
+    else if (e.t > 4000) e.y -= 2.6;
+    else { e.x += limite(dist(nave.x, e.x) * 0.012, -0.9, 0.9); e.y = -175 + Math.sin(e.t * 0.015) * 16; if (e.t % 400 === 60) for (let i = 0; i < 3; i++) raios.push({ e: e, braco: i, t: 0, meia: 21, dura: 290 });
+      if (e.t % 600 === 0) for (let i = 0; i < 3; i++) { let p = ponta(e, i, 90); novoInimigo({ tipo: "solta", grupo: ++grupos, i: i, x: p.x, y: p.y, vx: Math.cos(p.a) * 5, vy: Math.sin(p.a) * 5 }); }      // a cada 10 segundos, solta três naves
+    }
     if (!e.vai) {                         // sorteia o próximo giro: passa um pouco da direção da nave, ora para um lado, ora para o outro
       let terco = Math.PI * 2 / 3, d = Math.atan2(nave.y - e.y, dist(nave.x, e.x)) + Math.PI / 2 - e.asas; d -= Math.round(d / terco) * terco;
       e.lado = -(e.lado || e.roda); e.lado /= Math.abs(e.lado); d += e.lado * entre(0.12, 0.6); if (d * e.lado < 0.25) d = e.lado * entre(0.25, 0.6);
@@ -544,6 +744,11 @@ const DANCAS = {
     }
     let k = Math.pow(Math.min(1, ++e.vai.t / e.vai.dura), 0.75);     // arranca, e desacelera devagar até parar
     e.asas = e.vai.de + e.vai.quanto * k * k * (3 - 2 * k); if (e.vai.t > e.vai.dura + e.vai.pausa) e.vai = null;
+  },
+  escolta: function (e) {                 // uma nave grande ao lado do behemoth: atira para baixo, e vai embora com ele
+    let c = e.chefe; if (inimigos.indexOf(c) < 0 || (c.fase && c.t > 4000)) { e.fase = 1; e.y -= 3.2; return; }
+    e.x += limite(dist(c.x + e.lado * Math.min(235, (vista.r - vista.l) * 0.36), e.x) * 0.05, -4, 4); e.y += limite(c.y - 30 + Math.sin(e.t * 0.02 + e.lado) * 24 - e.y, -3.4, 3.4);
+    if (c.fase && e.t % 300 === (e.lado > 0 ? 100 : 250)) raios.push({ e: e, t: 0, meia: 11 });
   },
   solta: function (e) {                   // uma das seis, depois que a master se parte: é lançada para fora e mergulha
     if (e.t < 45) { e.vx *= 0.95; e.vy *= 0.95; }
@@ -570,17 +775,21 @@ function novoGrupo(tipo, x, busca, bonus) {
   if (tipo === "roda") for (n = 0; n < 8; n++) cria({ base: x, x: x, cy: y - 120, y: y - 120, i: n });
   if (tipo === "canhao") cria({ figura: "grande", x: x, y: y, vida: 12, valor: 1000 });
   if (tipo === "master") cria({ figura: "master", x: x, y: y, vida: 45, valor: 5000 });
-  if (tipo === "behemoth") cria({ figura: "behemoth", x: x, y: y - 60, vida: 80, valor: 10000 });
+  if (tipo === "behemoth") cria({ figura: "behemoth", x: x, y: y - 60, vida: VIDA_BEHEMOTH, valor: 10000 });
+  if (tipo === "behemoth" && ++vezes.behemoth > 1) { let c = inimigos[inimigos.length - 1]; [-1, 1].forEach(function (l) { cria({ figura: "grande", x: x + l * 235, y: y - 60, vida: 25, valor: 1000 }); Object.assign(inimigos[inimigos.length - 1], { tipo: "escolta", lado: l, chefe: c }); }); }
   if (tipo === "caca") for (n = 0; n < 4; n++) { let k = [-230, -170, 170, 230][n]; cria({ x: x + k, desvio: k, y: y + Math.abs(k) - 170, i: n, lado: k < 0 ? 1 : -1 }); }
   if (tipo === "tranca") for (n = 0; n < 8; n++) cria({ base: x, x: x, y: y + Math.floor(n / 2) * 56, i: n, lado: n % 2 ? 1 : -1 });
 }
 const ROTEIRO = ["serpente", "ve", "caca", "laco", "roda", "tranca", "canhao"];
-let onda = 0, espera = 0, ateMaster = 0, ateBehemoth = 0;
-function dirigir() {                      // quando e onde aparece cada grupo
-  let chefe = inimigos.some(function (e) { return e.vida > 0 && (e.tipo === "master" || e.tipo === "behemoth"); });
-  if (chefe) { ateMaster = Math.max(ateMaster, 1200); ateBehemoth = Math.max(ateBehemoth, 1200); }      // depois de um, pelo menos 20 segundos até o outro
-  else if (--ateMaster <= 0) { novoGrupo("master", nave.x, true, false); ateMaster = ENTRE_MASTERS * 60; }
-  else if (--ateBehemoth <= 0) { novoGrupo("behemoth", nave.x, true, false); ateBehemoth = ENTRE_BEHEMOTHS * 60; }
+let onda = 0, espera = 0, faltam = {}, vezes = { vulcao: 0, master: 0, tempestade: 0, behemoth: 0 };
+const EVENTOS = { vulcao: novoVulcao, tempestade: comecarTempestade, master: function () { novoGrupo("master", nave.x, true, false); }, behemoth: function () { novoGrupo("behemoth", nave.x, true, false); } };
+function vulcaoPerto() { return vulcoes.some(function (v) { return posVulcao(v, 1).y < Math.min(vista.b, 800) + 330 * v.e; }); }
+function dirigir() {                      // quando e onde aparece cada coisa
+  let chefe = inimigos.some(function (e) { return e.vida > 0 && (e.tipo === "master" || e.tipo === "behemoth"); }), ocupado = chefe || tempestade || vulcaoPerto();
+  for (let k in EVENTOS) {
+    if (ocupado) { faltam[k] = Math.max(faltam[k], 480); continue; }        // depois de um, pelo menos 8 segundos até o outro
+    if (--faltam[k] <= 0) { EVENTOS[k](); faltam[k] = AGENDA[k][1] * 60; ocupado = true; }
+  }
   if (--espera > 0 || inimigos.length > 110) return;
   let tipo = onda < ROTEIRO.length ? ROTEIRO[onda] : ROTEIRO[Math.floor(Math.random() * ROTEIRO.length)];
   novoGrupo(tipo, nave.x + entre(-160, 160), true, drones.length < 5 && onda % 2 === 0 && tipo !== "canhao");
@@ -626,6 +835,7 @@ camada(function (ctx) {                   // todas as sombras, no chão
   let q = function (o, D, e) { copias(o.x + o.sx, 100, function (x) { desenhar(ctx, D, COR.sombra, x, o.y + o.sy, e, o.virar, o.giro); }); };
   drones.forEach(function (d) { q(d, SOMBRA_DRONE, ESC); }); caindo.forEach(function (d) { q(d, SOMBRA_DRONE, ESC * (1.35 - 0.35 * d.ar)); });
   if (nave.viva) q(nave, SOMBRA_NAVE, ESC);
+  raios.forEach(function (r) { let q = saida(r); if (r.t >= 48 && q.w > 0) copias(q.x, q.longe * Math.abs(Math.cos(q.a)) + 70, function (x) { ctx.fillStyle = COR.sombra; faixaDoRaio(ctx, q, x + 26, q.y + 40, q.w); }); });
 });
 camada(pintarNuvens(false));
 camada(function (ctx) {                   // no ar
@@ -638,18 +848,19 @@ camada(function (ctx) {                   // no ar
     ctx.fillStyle = COR.portador; quadrado(ctx, x, b.y, 27 + Math.sin(b.t * 0.1) * 2, b.t * 0.03); desenhar(ctx, DRONE, "#fff", x, b.y, 0.6, 0);
   }); });
   inimigos.forEach(function (e) { if (visivel(e, 40 + e.tam)) copias(e.x, 40 + e.tam, function (x) {
-    ctx.fillStyle = e.bate > 0 ? COR.perigo : corDe(e); figura(ctx, e, x, e.y, ESC_INIMIGO);
+    ctx.fillStyle = e.bate > 0 || (e.figura === "behemoth" && e.vida < VIDA_BEHEMOTH / 3 && tempo % 26 < 6) ? COR.perigo : corDe(e); figura(ctx, e, x, e.y, ESC_INIMIGO);      // o behemoth muito ferido pisca
   }); });
   raios.forEach(function (r) { let q = saida(r); if (q.w > 0) copias(q.x, q.longe * Math.abs(Math.cos(q.a)) + 40, function (x) {
-    let faixa = function (dx, dy, m) { ctx.save(); ctx.translate(x + dx, q.y + dy); ctx.rotate(q.a - Math.PI / 2); ctx.fillRect(-m, 0, 2 * m, q.longe); ctx.restore(); };
+    let faixa = function (dx, dy, m) { faixaDoRaio(ctx, q, x + dx, q.y + dy, m); };
     if (r.t < 48) { ctx.globalAlpha = 0.3 + 0.5 * (Math.floor(r.t / 4) % 2); ctx.fillStyle = COR.perigo; faixa(0, 0, 0.75); }
-    else { let w = q.w + (r.t % 4 < 2 ? 3 : 0); ctx.fillStyle = COR.sombra; faixa(26, 40, w); ctx.fillStyle = COR.perigo; faixa(0, 0, w); ctx.fillStyle = "#fff"; faixa(0, 0, w * 0.4); }
+    else { let w = q.w + (r.t % 4 < 2 ? 3 : 0); ctx.fillStyle = COR.perigo; faixa(0, 0, w); ctx.fillStyle = "#fff"; faixa(0, 0, w * 0.4); }
     ctx.globalAlpha = 1;
   }); });
   tiros.forEach(function (t) { copias(t.x, 20, function (x) {     // o matiz (H) gira sem parar, com S e L altos; no tiro longo, corre ao longo dele
     let partes = t.fura ? 9 : 2, h = t.comp / partes;
     for (let i = 0; i < partes; i++) {
-      let H = (tempo * 23 + i * 26 + t.x * 0.7) % 360, y = t.y - t.comp + i * h, m = t.meia;
+      let H = (tempo * 23 + i * 26 + t.x * 0.7) % 360; if (COR.matiz) H = COR.matiz[0] + COR.matiz[1] * (0.5 + 0.5 * Math.sin(H * Math.PI / 180));
+      let y = t.y - t.comp + i * h, m = t.meia;
       ctx.fillStyle = "hsla(" + H + ",100%,76%,0.3)"; ctx.fillRect(x - m * 2.1, y, m * 4.2, h);     // halo
       ctx.fillStyle = "hsl(" + H + ",100%,75%)"; ctx.fillRect(x - m, y, m * 2, h + 0.3);
       ctx.fillStyle = "hsl(" + H + ",100%,95%)"; ctx.fillRect(x - m * 0.4, y, m * 0.8, h + 0.3);
@@ -669,6 +880,15 @@ camada(function (ctx) {                   // no ar
   }); });
 });
 camada(pintarNuvens(true));
+camada(function (ctx) {                   // acima das nuvens: os raios da tempestade, o cume do vulcão, as pedras e o clarão
+  faiscas.forEach(function (f) { desenharFaisca(ctx, f); });
+  cadaVulcao(function (v, x) { desenharCume(ctx, v, x); });
+  pedras.forEach(function (p) { if (visivel(p, 40)) copias(p.x, 40, function (x) {
+    let r = 7 + 8 * p.alto; ctx.fillStyle = COR.sombra; quadrado(ctx, x + 6 + 34 * p.alto, p.y + 10 + 58 * p.alto, r * 0.7, p.t * p.giro);
+    ctx.fillStyle = COR.perigo; quadrado(ctx, x, p.y, r, p.t * p.giro); ctx.fillStyle = "#fff"; quadrado(ctx, x, p.y, r * 0.42, p.t * p.giro);
+  }); });
+  let f = forcaDoClarao(); if (f > 0) { ctx.globalAlpha = f; ctx.fillStyle = COR.clarao; ctx.fillRect(vista.l, vista.t, vista.r - vista.l, vista.b - vista.t); ctx.globalAlpha = 1; }
+});
 camada(function (ctx) {                   // avisos e letreiro
   ctx.fillStyle = COR.perigo;
   if (estado === "jogando" && tempo % 24 < 15) inimigos.forEach(function (e) {      // vem alguém por baixo, fora da tela
@@ -733,7 +953,7 @@ camada(function (ctx) {
   let cabe = Math.min(1, H * 0.74 / (alto * B.e + sobra + 2 * B.margem)); B.w = Math.round(B.w * cabe); B.margem = Math.round(B.margem * cabe); B.e = (B.w - 2 * B.margem) / A.larg;
   B.h = Math.round(alto * B.e + sobra + 2 * B.margem); B.dx = Math.round(16 * px); B.dy = Math.round(24 * px);
   if (cortina === 1) {
-    let convite = estado !== "partida" || Math.floor(relogio / 5) % 2 === 1, de = [B.w, B.h, escuro, convite, Math.floor(tempo / 4)].join();
+    let convite = estado !== "partida" || Math.floor(relogio / 5) % 2 === 1, de = [B.w, B.h, opcoes.tema, escuro, convite, Math.floor(tempo / 4)].join();
     if (de !== folhaDe) { folhaDe = de; pintarAbertura(B, convite); }
   } else {                                // o bloco também se desfaz em losangos, de baixo para cima
     let c = lapis, w = folha.width, h = folha.height; c.setTransform(1, 0, 0, 1, 0, 0); c.globalCompositeOperation = "destination-out"; c.fillStyle = "#000";
@@ -760,22 +980,44 @@ function partes(e, k) {                   // as áreas de contato. No behemoth, 
   return v;
 }
 function perderDrone(d) { drones.splice(drones.indexOf(d), 1); explodir(d.x, d.y, 0.9); arrumar(); }
-function atingirNave() {
+function atingirNave(fatal) {             // fatal: nem a esquadra protege
   if (!nave.viva || nave.piscar > 0) return;
-  if (drones.length && DRONES_PROTEGEM) { derrubarEsquadra(); explodir(nave.x, nave.y, 0.5); nave.piscar = 110; return; }
+  if (drones.length && DRONES_PROTEGEM && !fatal) { derrubarEsquadra(); explodir(nave.x, nave.y, 0.5); nave.piscar = 110; return; }
   derrubarEsquadra(); nave.viva = false; explodir(nave.x, nave.y, 2.6); vidas--; palco.stopMusic(); mudar("caiu");
 }
 function ferir(e, dano) {
-  e.vida -= dano; e.bate = 4; if (e.vida > 0) { palco.playSound("hit", { volume: 0.12 }); return; }
-  inimigos.splice(inimigos.indexOf(e), 1); explodir(e.x, e.y, { pequeno: 0.8, grande: 2, master: 3, behemoth: 4 }[e.figura], false, corDe(e)); pontos += e.valor;
+  e.vida -= dano; e.bate = 4; if (e.vida > 0) palco.playSound("hit", { volume: 0.12 }); else destruir(e, true);
+}
+function destruir(e, meu) {               // meu: foi a nave que destruiu. O que o cenário destrói não dá pontos nem bônus
+  let i = inimigos.indexOf(e); if (i < 0) return; e.vida = 0;
+  inimigos.splice(i, 1); explodir(e.x, e.y, { pequeno: 0.8, grande: 2, master: 3, behemoth: 4 }[e.figura], false, corDe(e)); if (meu) pontos += e.valor;
   if (e.figura === "master") GOMOS.forEach(function (g, i) {          // a master se parte nas seis naves que a formavam
     let p = gomo(e, i), k = Math.hypot(p[0], p[1]);
     novoInimigo({ tipo: "solta", grupo: ++grupos, i: i, x: e.x + p[0], y: e.y + p[1], vx: p[0] / k * 5, vy: p[1] / k * 5, giro: e.giro + g[2] });
   });
   if (e.figura === "behemoth") for (let i = 0; i < 3; i++) { let p = ponta(e, i, 85); explodir(p.x, p.y, 2, false, corDe(e)); }
-  if (e.bonus && !inimigos.some(function (o) { return o.grupo === e.grupo; })) novoBonus(e.x, e.y);      // o último do grupo solta o bônus
+  if (meu && e.bonus && !inimigos.some(function (o) { return o.grupo === e.grupo; })) novoBonus(e.x, e.y);      // o último do grupo solta o bônus
+}
+function perigosDoCenario() {             // o cume, as pedras e os raios da tempestade destroem tudo, dos dois lados
+  let vulcao = vulcaoPerto(), raio = faiscas.some(function (f) { return f.t >= CARGA && f.t <= CARGA + 16; }), jogo = estado === "jogando" && nave.viva; if (!vulcao && !raio && !pedras.length) return;
+  if (vulcao) {
+    if (jogo && noCume(nave.x, nave.y, 17)) { if (nave.piscar > 0 && nave.renasceu) nave.piscar = Math.max(nave.piscar, 25); else { nave.piscar = 0; atingirNave(true); } }      // quem renasce em cima dele tem tempo de sair
+    let bate = function (o) { return !noCume(o.x, o.y, 2); }; tiros = tiros.filter(function (t) { return !noCume(t.x, t.y - t.comp, 2); }); balas = balas.filter(bate);
+  }
+  if (raio && jogo && naFaisca(nave.x, nave.y, 14)) atingirNave();
+  drones.slice().forEach(function (d) { if ((vulcao && noCume(d.x, d.y, 10)) || (raio && naFaisca(d.x, d.y, 9))) perderDrone(d); });
+  inimigos.slice().forEach(function (e) { if ((vulcao && noCume(e.x, e.y, e.tam * 0.4)) || (raio && naFaisca(e.x, e.y, e.tam * 0.4))) destruir(e); });
+  pedras = pedras.filter(function (p) {
+    let r = 5 + 5 * p.alto; if (p.t < 12) return true;
+    if (jogo && nave.piscar <= 0 && perto(p, nave, r + 11)) { atingirNave(); return false; }
+    let d = drones.find(function (d) { return perto(p, d, r + 9); }); if (d) { perderDrone(d); return false; }
+    let e = inimigos.find(function (e) { return perto(p, e, r + e.tam * 0.4); }); if (e) { destruir(e); return false; }
+    return true;
+  });
 }
 function regras() {
+  if (nave.piscar <= 0) nave.renasceu = false;
+  perigosDoCenario();
   if (nave.recarga > 0) nave.recarga--;
   if (estado === "jogando" && nave.viva && mundo.keyMatrix.space && !nave.recarga) atirar();
   tiros = tiros.filter(function (t) {
@@ -817,13 +1059,15 @@ function regras() {
   });
 }
 function efeitos() {
+  moverVulcoes(); moverTempestade();
   segundaParte = segundaParte.filter(function (p) { if (tempo < p.em) return true; terminarMetal(p); return false; });
   cacos.forEach(function (c) { c.t++; c.x += c.vx; c.y += c.vy; c.vx *= 0.96; c.vy *= 0.96; c.giro += c.roda; }); cacos = cacos.filter(function (c) { return c.t < c.vida; });
   ondas.forEach(function (o) { o.t++; if (o.noChao) o.y += opcoes.velocidade; }); ondas = ondas.filter(function (o) { return o.t < 18; });
   marcas = marcas.filter(function (m) { return m.y + rolagem < vista.b + 60; });
-  nuvens.forEach(function (n, i) { n.y += opcoes.velocidade * (1 + n.v * 0.4); if (n.y > vista.b + 700) nuvens[i] = novaNuvem(n.alta, vista.t - entre(500, 900)); else if (n.y < vista.t - 1000) n.y = vista.t - 500; });
-  let quantas = Math.round((vista.b - vista.t + 1400) / 260);                          // mais tela, mais nuvens
-  while (nuvens.length < quantas) nuvens.push(novaNuvem(nuvens.length % 3 === 0, entre(vista.t - 700, vista.b + 500)));
+  nuvens.forEach(function (n, i) { n.y += opcoes.velocidade * (1 + n.v * 0.4); if (n.passa) return; if (n.y > vista.b + 700) nuvens[i] = novaNuvem(n.alta, vista.t - entre(500, 900)); else if (n.y < vista.t - 1000) n.y = vista.t - 500; });
+  nuvens = nuvens.filter(function (n) { return !n.passa || n.y < vista.b + n.f.h * n.e; });
+  let quantas = Math.round((vista.b - vista.t + 1400) / 260), fixas = nuvens.filter(function (n) { return !n.passa; }).length;      // mais tela, mais nuvens
+  while (fixas++ < quantas) nuvens.push(novaNuvem(nuvens.length % 3 === 0, entre(vista.t - 700, vista.b + 500)));
 }
 
 // ======================================================================== O SOM DA MÁQUINA
@@ -861,8 +1105,10 @@ function montarMaquina() {
 function ligarMaquina() { if (opcoes.som && estado === "jogando") palco.playMusic(montarMaquina()); else palco.stopMusic(); }
 function mudar(novo) { estado = novo; relogio = 0; }
 function decolar(novoJogo) {
-  if (novoJogo) { pontos = 0; vidas = VIDAS; onda = 0; espera = 40; ateMaster = PRIMEIRO_MASTER * 60; ateBehemoth = PRIMEIRO_BEHEMOTH * 60; inimigos = []; bonus = []; }
-  balas = []; raios = []; nave.viva = true; nave.piscar = novoJogo ? 60 : 150; nave.y = Math.min(baixo, 260); nave.vy = -6;
+  if (novoJogo) { pontos = 0; vidas = VIDAS; onda = 0; espera = 40; inimigos = []; bonus = []; tempestade = null;
+    for (let k in AGENDA) { faltam[k] = AGENDA[k][0] * 60; vezes[k] = 0; }
+    if (vulcoes.length) { vulcoes = []; faixas = {}; ladrilhos.clear(); } }
+  balas = []; raios = []; pedras = []; faiscas = []; nave.viva = true; nave.renasceu = true; nave.piscar = novoJogo ? 60 : 150; nave.y = Math.min(baixo, 260); nave.vy = -6;
   if (novoJogo) for (let i = 0; i < COMECAR_COM; i++) novoDrone(nave.x + entre(-80, 80), 260);
   palco.playSound("powerup"); mudar("jogando"); ligarMaquina();
 }
@@ -898,16 +1144,17 @@ palco.addPanel(placar, "top left", 164 * placar.scale, 92 * placar.scale, "Placa
 // Ela só se abre quando se clica no botão "Opções". No Canvas Infinito, é uma janela; numa página, um quadro.
 function montarOpcoes(lugar) {
   lugar.innerHTML = '<div style="padding:10px 14px;font:14px/1.3 system-ui,sans-serif;display:grid;gap:9px">' +
-    [["som", "Som da máquina"]].map(function (o) {
+    [["som", "Som da máquina"], ["claroes", "Clarões na tempestade"]].map(function (o) {
       return '<label style="display:flex;gap:8px;align-items:center;cursor:pointer"><input type="checkbox" name="' + o[0] + '" style="width:18px;height:18px;margin:0">' + o[1] + '</label>';
     }).join("") +
-    '<label style="display:grid;gap:4px"><span>Velocidade: <b></b></span><input type="range" name="velocidade" min="1" max="10" step="1" style="width:100%;margin:0"></label></div>';
+    '<label style="display:grid;gap:4px"><span>Velocidade: <b></b></span><input type="range" name="velocidade" min="1" max="10" step="1" style="width:100%;margin:0"></label>' +
+    '<label style="display:grid;gap:4px"><span>Tema</span><select name="tema" style="font:inherit;padding:5px 4px;width:100%">' + Object.keys(TEMAS).map(function (k) { return '<option value="' + k + '">' + TEMAS[k].nome + '</option>'; }).join("") + '</select></label></div>';
   let campos = Array.from(lugar.querySelectorAll("[name]")), numero = lugar.querySelector("b");
   campos.forEach(function (c) {
     if (c.type === "checkbox") c.checked = opcoes[c.name]; else c.value = opcoes[c.name];
     c.addEventListener("input", function () {
       opcoes[c.name] = c.type === "checkbox" ? c.checked : c.type === "range" ? +c.value : c.value;
-      numero.textContent = opcoes.velocidade; if (c.name === "som") ligarMaquina();
+      numero.textContent = opcoes.velocidade; if (c.name === "som") ligarMaquina(); if (c.name === "tema") { aplicarCores(); ladrilhos.clear(); }
       try { localStorage.setItem("blackfox:ajustes", JSON.stringify(opcoes)); } catch (e) {}
     });
     c.addEventListener("change", function () { c.blur(); });     // devolve o teclado ao jogo
@@ -924,7 +1171,7 @@ if (noCanvas && window.widget && !window.widget._astrVazia) {
   ["pointerdown", "mousedown", "touchstart"].forEach(function (t) { botao.addEventListener(t, function (e) { e.stopPropagation(); }, { passive: true }); });     // o clique é do botão, não do Canvas
   botao.addEventListener("click", function () {
     botao.blur(); if (exist("Opções")) { remove("Opções"); return; }
-    run("Opções", "appblackfoxopcoes", {}, 196, 132); widget("Opções", 196, 132, v.clientWidth - 208, 58);
+    run("Opções", "appblackfoxopcoes", {}, 226, 226); widget("Opções", 226, 226, v.clientWidth - 238, 58);
   });
   palco._el.appendChild(botao);
   if (W >= 1000) widget("Controles", 420, 142, 12, H - 154);     // no canto, para não cobrir a nave
