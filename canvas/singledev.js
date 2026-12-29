@@ -1458,7 +1458,6 @@ https://omnicode.vercel.app/clr?theme=gruvbox&bgcolor=${getcssv("--bg")}&gutcolo
 
 */
 
-
 //
 // -- ASTEROIDES ---------------------------------------------------------------------------
 //
@@ -2128,6 +2127,10 @@ https://omnicode.vercel.app/clr?theme=gruvbox&bgcolor=${getcssv("--bg")}&gutcolo
   };
   window.asteroides._estado = function () { return J; }; // para inspecionar ou testar pelo console
 })();
+
+window.asteroids = function() {
+  asteroides({ vidro: false });
+}
 
 
 //
