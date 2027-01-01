@@ -4539,7 +4539,7 @@ let loadastr = function(url) {
         clearInterval(tryloadastr);
         let scrjs = document.createElement("script");
         scrjs.src = url;
-        document.body.appendChild( `( function aslscr_" + asl + "() {" scrjs.src + "} )();`);
+        document.body.appendChild( `( function aslscr_${asl} () { ${scrjs.src} } )();`);
         asl++;
       }
     }, 2000);
