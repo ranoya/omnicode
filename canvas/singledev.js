@@ -2151,7 +2151,9 @@ window.asteroids = function() {
 // Linguagens: "html", "javascript" (js), "typescript" (ts), "P5", "canvas", "astr".
 //   "astr" roda como "canvas" (direto no ambiente do Canvas Infinito), mas antes garante que o
 //   Asteroids Engine esteja carregado: se typeof astrisalreadyloaded for "undefined", carrega
-//   window.CODE_LIBS.astr e só então executa o código.
+//   window.CODE_LIBS.astr e só então executa o código. Diferente do "canvas", o código fica num escopo
+//   próprio: as variáveis e funções dele não vão para o ambiente, e um jogo não atrapalha o seguinte
+//   nem troca sem querer uma função do Canvas. Para deixar algo global, escreva window.nome = ...
 //
 // Dentro do código executado:
 //   $_DATA            último dado recebido pela entrada (datain) do editor
@@ -2948,14 +2950,18 @@ window.asteroids = function() {
   }
 
   // "canvas": roda direto no ambiente do Canvas Infinito (funções e var declaradas viram globais)
-  function runCanvas(st, code) {
+  // isolado = true (usado pelo "astr"): roda dentro de uma função, e nada do que o código declara vira global.
+  // O código começa na mesma linha do "{", para que os números de linha dos erros continuem certos.
+  function runCanvas(st, code, isolado) {
     var d;
     try { d = st.data === undefined ? undefined : structuredClone(st.data); } catch (e) { d = st.data; }
     window.$_DATA = d;
     window.$_SEND = function (v) { emitFrom(st, v); };
     try { delete window.$_DATAOUT; } catch (e) {}
     try {
-      var res = (0, eval)(code + '\n;(typeof $_DATAOUT !== "undefined") ? $_DATAOUT : undefined;');
+      var saida = '(typeof $_DATAOUT !== "undefined") ? $_DATAOUT : undefined;';
+      var res = isolado ? (0, eval)('(function () {' + code + '\n;return ' + saida + '\n})').call(window)
+        : (0, eval)(code + '\n;' + saida);
       if (res !== undefined) emitFrom(st, res);
       status(st, '✓ executado no Canvas', 'ok');
     } catch (e) {
@@ -2966,7 +2972,7 @@ window.asteroids = function() {
     }
   }
 
-  // "astr": igual ao "canvas", mas antes garante o Asteroids Engine carregado
+  // "astr": como o "canvas", mas num escopo próprio, e antes garante o Asteroids Engine carregado
   // (o engine declara a global astrisalreadyloaded = true; enquanto ela não existir, ele não foi carregado)
   var astrWaiting = null;
   function ensureAstr(cb) {
@@ -2983,7 +2989,7 @@ window.asteroids = function() {
     if (typeof window.astrisalreadyloaded === 'undefined') status(st, 'carregando o Asteroids Engine…');
     ensureAstr(function (err) {
       if (err) { status(st, '✗ ' + err.message, 'err'); return; }
-      runCanvas(st, code);
+      runCanvas(st, code, true);
     });
   }
 
