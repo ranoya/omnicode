@@ -4526,7 +4526,7 @@ let loadscript = function(url) {
 }
 
 let loadastr = function(url) {
-  if (astrisalreadyloaded) {
+  if (typeof astrisalreadyloaded !== 'undefined' && astrisalreadyloaded === true) {
     let scrjs = document.createElement("script");
     scrjs.src = url;
     document.body.appendChild(scrjs);
@@ -4534,7 +4534,7 @@ let loadastr = function(url) {
 
     loadscript("https://astr2dengine.vercel.app/asteroids.js");
     let tryloadastr = setInterval(function() {
-      if (astrisalreadyloaded) {
+      if (typeof astrisalreadyloaded !== 'undefined' && astrisalreadyloaded === true) {
         clearInterval(tryloadastr);
         let scrjs = document.createElement("script");
         scrjs.src = url;
